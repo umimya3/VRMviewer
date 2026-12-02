@@ -1,7 +1,7 @@
 (function(V){
 "use strict";
 
-V.registerMotions({ id:'vs1', label:'VSアクション（第1弾）', open:false }, [
+V.registerMotions({ id:'vs1', label:'ステップ・被弾・ダウン', open:false, tab:'move2' }, [
   {
     id:'hit', label:'被弾・のけぞり', loop:false, duration:0.70,
     fn:function(el, w, c){
@@ -144,7 +144,7 @@ function sideStep(el, w, c, sdir){
   }
 }
 
-V.registerMotions({ id:'vs2', label:'VSアクション（第2弾）', open:false }, [
+V.registerMotions({ id:'vs2', label:'登場・覚醒', open:false, tab:'move2' }, [
   {
     id:'airdash', label:'空中ダッシュ', loop:false, duration:0.95,
     fn:function(el, w, c){
@@ -231,7 +231,7 @@ V.registerMotions({ id:'vs2', label:'VSアクション（第2弾）', open:false
   }
 ]);
 
-V.registerMotions({ id:'vs3', label:'VSアクション（第3弾）', open:false }, [
+var VS3_MOTIONS = [
   {
     id:'charge', label:'チャージ溜め', loop:false, duration:2.40,
     fn:function(el, w, c){
@@ -344,9 +344,20 @@ V.registerMotions({ id:'vs3', label:'VSアクション（第3弾）', open:false
       }
     }
   }
-]);
+];
+(function(){
+  var GROUPS = [
+    { def:{ id:'vs_charge', label:'チャージ', open:false, tab:'move2' }, ids:['charge'] },
+    { def:{ id:'winlose', label:'勝利・敗北', open:true, tab:'move1' }, ids:['defeat1','defeat2','defeat3'] }
+  ];
+  GROUPS.forEach(function(g){
+    var list = VS3_MOTIONS.filter(function(m){ return g.ids.indexOf(m.id) >= 0; });
+    if (list.length) V.registerMotions(g.def, list);
+  });
+})();
 
-V.registerMotions({ id:'vs4', label:'VSアクション（第4弾）', open:false }, [
+
+var VS4_MOTIONS = [
   {
     // 【リメイク】N格闘コンボ（3段）：右→左水平一閃 → 逆袈裟斬り上げ → 両手跳躍叩きつけ
     id:'combo', label:'格闘コンボ（3段・改）', loop:false, duration:2.05,
@@ -761,7 +772,20 @@ V.registerMotions({ id:'vs4', label:'VSアクション（第4弾）', open:false
       if (hips) hips.obj.position.y += -0.015 * pose * w;
     }
   }
-]);
+];
+(function(){
+  var GROUPS = [
+    { def:{ id:'vs4_move', label:'ブースト・被弾', open:false, tab:'move2' }, ids:['boostdash','fly','launch','stagger'] },
+    { def:{ id:'winlose', label:'勝利・敗北', open:true, tab:'move1' }, ids:['victory1','victory2','victory3'] },
+    { def:{ id:'vs4_melee', label:'鰤（近接攻撃）', open:false, tab:'close' }, ids:['combo','upper','airslash'] },
+    { def:{ id:'vs4_fish', label:'魚武装（射撃・投擲）', open:false, tab:'ranged' }, ids:['airshot','bazooka','javelin'] }
+  ];
+  GROUPS.forEach(function(g){
+    var list = VS4_MOTIONS.filter(function(m){ return g.ids.indexOf(m.id) >= 0; });
+    if (list.length) V.registerMotions(g.def, list);
+  });
+})();
+
 
 V.MOTION_MAP.chargeshot = V.MOTION_MAP.bazooka;
 

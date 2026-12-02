@@ -2,7 +2,7 @@
 "use strict";
 
 var V = window.VRMViewer = window.VRMViewer || {};
-V.BUILD_ID = '2026-11-20.05';
+V.BUILD_ID = '2026-12-02.09';
 
 var errbox = document.getElementById('errbox');
 var loadmsg = document.getElementById('loadmsg');
@@ -998,6 +998,49 @@ function blendCharRaw(name, xDeg, yDeg, zDeg, w){
   }
 }
 
+/* Shoulder assist: motions never drive the shoulder (clavicle) bones, so arm
+   raises used to rotate purely at the shoulder joint and the shoulder line
+   stayed frozen. Couple the shoulder bone to the upper arm instead: as the
+   arm rises past its rest angle (upper-arm X increases to raise on this
+   rig), lift the shoulder by ~35% of the raise
+   (capped at 30 deg) with a slight inward roll. Skipped for any side whose
+   shoulder the motion itself drives. */
+function applyShoulderAssist(side, track, w){
+  var arm = track[side + 'UpperArm'];
+  if (!arm || track[side + 'Shoulder']) return;
+  if (!V.bones[side + 'Shoulder']) return;
+  var restX = side === 'right' ? -70 : -72;
+  var restZ = side === 'right' ? 5 : -6;
+  var elev = Math.max(0, arm[0] - restX);
+  var lat = Math.abs(arm[2] - restZ) * 0.5;
+  var lift = Math.min(30, (elev + lat) * 0.35);
+  if (lift < 0.5) return;
+  blendBoneOffset(side + 'Shoulder', -lift, 0, (side === 'right' ? -1 : 1) * lift * 0.25, w);
+}
+
+/* Bullet-effect test fire (effects live in js/shot_effects.js): fires one of
+   each type from chest height toward the model's facing. Color cycles
+   through the brief's presets on every click. */
+V.testFireColors = [0x7fe8ff, 0xffa040, 0xc080ff, 0xffd24a];
+V.testFireIdx = 0;
+V.testFireShots = function(){
+  if (!V.spawnShot || !V.model) return;
+  var color = V.testFireColors[V.testFireIdx % V.testFireColors.length];
+  V.testFireIdx++;
+  var fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(V.model.quaternion);
+  var base = V.model.position;
+  var pos = [base.x + fwd.x * 0.5, 1.35, base.z + fwd.z * 0.5];
+  var dir = [fwd.x, 0, fwd.z];
+  V.spawnShot({ type:'tracer', pos:pos, dir:dir, color:color });
+  V.spawnShot({ type:'tracer', pos:[pos[0], 1.15, pos[2]], dir:dir, color:color });
+  V.spawnShot({ type:'orb', pos:pos, dir:dir, color:color });
+  V.spawnShot({ type:'heavy', pos:[base.x + fwd.x * 0.5, 1.5, base.z + fwd.z * 0.5], dir:dir, color:color, size:0.8 });
+  V.spawnShot({ type:'beam', pos:pos, dir:dir, color:color });
+  V.spawnShot({ type:'spark', pos:[base.x + fwd.x * 6, 1.2, base.z + fwd.z * 6], dir:dir, color:color, size:1.6 });
+};
+var testFireBtn = document.getElementById('test-fire');
+if (testFireBtn) testFireBtn.addEventListener('click', function(){ V.testFireShots(); });
+
 /* ================= Main loop ================= */
 var clock = new THREE.Clock();
 var frames = 0, fpsTime = 0;
@@ -1053,6 +1096,8 @@ function animate(){
       setBoneOffset('neck', bowX * 0.25, headYaw * 0.4, 0);
       setBoneOffset('spine', V.jointCur.spine + bowX * 0.55 + breathX * 0.4, 0, 0);
       setBoneOffset('chest', bowX * 0.35 + breathX, V.poseExtraCur.chestY, 0);
+      setBoneOffset('leftShoulder', 0, 0, 0);
+      setBoneOffset('rightShoulder', 0, 0, 0);
       setBoneOffset('leftUpperArm', -V.jointCur.lArm + (V.toggles.breath ? breath * 1.0 : 0), 0, V.poseExtraCur.lArmZ);
       var rArmTwist = (!V.isBuriRig && wave) ? -75 : 0;
       setBoneOffset('rightUpperArm', -V.jointCur.rArm + (V.toggles.breath ? breath * 1.0 : 0), rArmTwist, V.poseExtraCur.rArmZ);
@@ -1100,11 +1145,18 @@ function animate(){
         var mDef = V.MOTION_MAP[V.motion.name];
         if (mDef && mDef.fn){
           var el = V.motion.loop ? V.motion.elapsed : Math.min(V.motion.elapsed, V.motion.duration);
+          var armTrack = { rightUpperArm:null, leftUpperArm:null, rightShoulder:false, leftShoulder:false };
+          var trackedBlend = function(name, x, y, z, w){
+            if (name === 'rightUpperArm' || name === 'leftUpperArm') armTrack[name] = [x, y, z];
+            else if (name === 'rightShoulder') armTrack.rightShoulder = true;
+            else if (name === 'leftShoulder') armTrack.leftShoulder = true;
+            blendBoneOffset(name, x, y, z, w);
+          };
           mDef.fn(el, V.motionW, {
             bones: bones,
             isBuriRig: V.isBuriRig,
             poseExtraCur: V.poseExtraCur,
-            blend: blendBoneOffset,
+            blend: trackedBlend,
             blendRaw: blendCharRaw,
             trackVal: V.math.trackVal,
             gauss: V.math.gauss,
@@ -1115,8 +1167,13 @@ function animate(){
             tmpQ2: tmpQ2,
             tmpE: tmpE
           });
+          applyShoulderAssist('right', armTrack, V.motionW);
+          applyShoulderAssist('left', armTrack, V.motionW);
         }
       }
+
+      /* shot effects (js/shot_effects.js) */
+      if (V.updateShots) V.updateShots(dt);
 
       /* SpringBone physics + fallback sway */
       updateSpringBones(dt);

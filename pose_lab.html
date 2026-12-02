@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>姿勢推定ラボ (MediaPipe Pose 3D)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font:13px/1.4 system-ui,sans-serif; background:#12161f; color:#e6edf7; display:flex; flex-direction:column; height:100vh; }
+  header { padding:8px 12px; background:#1b2230; border-bottom:1px solid #2d374b; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, select, label.btn { background:#2b364b; color:#e6edf7; border:1px solid #3f4e6b; border-radius:6px; padding:5px 10px; font-size:12px; cursor:pointer; }
+  button:hover, label.btn:hover { background:#374663; }
+  button.on { background:#2a6f97; border-color:#4ea8de; }
+  input[type=file] { display:none; }
+  #status { margin-left:auto; font-family:monospace; font-size:12px; color:#9ad1ff; }
+  main { flex:1; display:grid; grid-template-columns:1fr 1fr; min-height:0; }
+  .pane { position:relative; border-right:1px solid #2d374b; overflow:hidden; background:#0b0e14; display:flex; align-items:center; justify-content:center; }
+  .pane:last-child { border-right:none; }
+  canvas { display:block; width:100%; height:100%; }
+  .badge { position:absolute; top:8px; left:8px; background:rgba(15,20,30,.75); padding:4px 8px; border-radius:4px; font-size:11px; pointer-events:none; font-family:monospace; }
+  #dropHint { position:absolute; inset:16px; border:2px dashed #3f4e6b; border-radius:10px; display:flex; align-items:center; justify-content:center; text-align:center; color:#8ea2c0; pointer-events:none; }
+  #angles { position:absolute; bottom:8px; left:8px; background:rgba(15,20,30,.8); padding:6px 10px; border-radius:6px; font:11px/1.5 monospace; pointer-events:none; }
+  video { display:none; }
+  @media (max-width:800px){ main { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.167.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.167.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <label class="btn">画像を開く<input id="fileIn" type="file" accept="image/*"></label>
+  <button id="camBtn">カメラ開始</button>
+  <select id="modelSel">
+    <option value="lite">Lite (最速)</option>
+    <option value="full" selected>Full (標準)</option>
+    <option value="heavy">Heavy (高精度/重め)</option>
+  </select>
+  <label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input id="mirrorChk" type="checkbox" checked>左右反転(カメラ)</label>
+  <span id="status">AIモデル読込中...</span>
+</header>
+<main>
+  <div class="pane" id="leftPane">
+    <canvas id="c2d"></canvas>
+    <div class="badge">2D検出 (元画像 / カメラ + 33点)</div>
+    <div id="dropHint">ここに画像をドラッグ＆ドロップ<br>または上の「画像を開く」「カメラ開始」を押してください</div>
+    <video id="vid" autoplay playsinline muted></video>
+  </div>
+  <div class="pane" id="rightPane">
+    <div id="c3dWrap" style="width:100%;height:100%;"></div>
+    <div class="badge">3Dワールド骨格 (ドラッグで回転・ホイールで拡大)</div>
+    <div id="angles">待機中</div>
+  </div>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FilesetResolver, PoseLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs';
+
+const MODELS = {
+  lite:  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task',
+  full:  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task',
+  heavy: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task'
+};
+
+// 接続線 [始点, 終点, 色]
+const CONNS = [
+  [11,12,'#ffd166'],[11,23,'#ffd166'],[12,24,'#ffd166'],[23,24,'#ffd166'], // 胴体
+  [11,13,'#06d6a0'],[13,15,'#06d6a0'],[15,17,'#06d6a0'],[15,19,'#06d6a0'], // 左腕(緑)
+  [12,14,'#4ea8de'],[14,16,'#4ea8de'],[16,18,'#4ea8de'],[16,20,'#4ea8de'], // 右腕(青)
+  [23,25,'#9ef01a'],[25,27,'#9ef01a'],[27,29,'#9ef01a'],[27,31,'#9ef01a'], // 左脚
+  [24,26,'#72efdd'],[26,28,'#72efdd'],[28,30,'#72efdd'],[28,32,'#72efdd'], // 右脚
+  [0,1,'#f78c6b'],[1,2,'#f78c6b'],[2,3,'#f78c6b'],[0,4,'#f78c6b'],[4,5,'#f78c6b'],[5,6,'#f78c6b'],[9,10,'#f78c6b'] // 顔
+];
+
+const statusEl = document.getElementById('status');
+const anglesEl = document.getElementById('angles');
+const dropHint = document.getElementById('dropHint');
+const c2d = document.getElementById('c2d');
+const ctx = c2d.getContext('2d');
+const vid = document.getElementById('vid');
+const camBtn = document.getElementById('camBtn');
+const modelSel = document.getElementById('modelSel');
+const mirrorChk = document.getElementById('mirrorChk');
+
+/* ---- Three.js 3Dプレビュー構築 ---- */
+const wrap3d = document.getElementById('c3dWrap');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e14);
+const cam3d = new THREE.PerspectiveCamera(45, 1, 0.05, 50);
+cam3d.position.set(0.8, 1.3, 2.2);
+const ren3d = new THREE.WebGLRenderer({ antialias: true });
+wrap3d.appendChild(ren3d.domElement);
+const ctrl = new OrbitControls(cam3d, ren3d.domElement);
+ctrl.target.set(0, 0.9, 0);
+ctrl.enableDamping = true;
+
+scene.add(new THREE.GridHelper(3, 12, 0x3a4a66, 0x1e2636));
+scene.add(new THREE.AxesHelper(0.3));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x222a3a, 1.1));
+const dl = new THREE.DirectionalLight(0xffffff, 0.8); dl.position.set(2, 4, 3); scene.add(dl);
+
+const skelGroup = new THREE.Group();
+scene.add(skelGroup);
+const jointMeshes = [];
+const jGeo = new THREE.SphereGeometry(0.022, 12, 12);
+for (let i = 0; i < 33; i++){
+  const col = (i <= 10) ? 0xf78c6b : (i % 2 === 1 ? 0x06d6a0 : 0x4ea8de);
+  const m = new THREE.Mesh(jGeo, new THREE.MeshStandardMaterial({ color: col }));
+  m.visible = false;
+  skelGroup.add(m);
+  jointMeshes.push(m);
+}
+const bGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 8);
+const boneMeshes = CONNS.map(([a, b, hex]) => {
+  const m = new THREE.Mesh(bGeo, new THREE.MeshStandardMaterial({ color: hex }));
+  m.visible = false;
+  skelGroup.add(m);
+  return m;
+});
+
+function resizeAll(){
+  const lp = document.getElementById('leftPane');
+  c2d.width = lp.clientWidth; c2d.height = lp.clientHeight;
+  const w = wrap3d.clientWidth, h = wrap3d.clientHeight;
+  cam3d.aspect = w / Math.max(1, h);
+  cam3d.updateProjectionMatrix();
+  ren3d.setSize(w, h);
+}
+window.addEventListener('resize', resizeAll);
+resizeAll();
+
+/* ---- MediaPipe 初期化 ---- */
+let vision = null, landmarker = null, runMode = 'IMAGE', currentImg = null, camStream = null, lastTs = 0;
+let fpsCount = 0, fpsTimer = performance.now(), fpsText = '';
+
+async function initModel(kind){
+  statusEl.textContent = `${kind} モデル読込中...`;
+  if (!vision) vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm');
+  if (landmarker) landmarker.close();
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: MODELS[kind], delegate: 'GPU' },
+    runningMode: runMode, numPoses: 1
+  });
+  statusEl.textContent = `${kind} 準備完了`;
+  if (runMode === 'IMAGE' && currentImg) runImage(currentImg);
+}
+initModel('full').catch(e => { statusEl.textContent = '読込エラー: ' + e.message; });
+modelSel.addEventListener('change', () => initModel(modelSel.value));
+
+/* ---- 推論結果の描画 ---- */
+const UP = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3(), midV = new THREE.Vector3();
+
+function calcDeg(a, b, c){
+  const v1x = a.x - b.x, v1y = a.y - b.y, v1z = a.z - b.z;
+  const v2x = c.x - b.x, v2y = c.y - b.y, v2z = c.z - b.z;
+  const dot = v1x*v2x + v1y*v2y + v1z*v2z;
+  const n = Math.hypot(v1x,v1y,v1z) * Math.hypot(v2x,v2y,v2z);
+  return n > 1e-5 ? Math.round(Math.acos(Math.max(-1, Math.min(1, dot / n))) * 180 / Math.PI) : 0;
+}
+
+function drawResult(src, srcW, srcH, res, ms, mirror){
+  // 2D描画 (アスペクト維持フィット)
+  ctx.clearRect(0, 0, c2d.width, c2d.height);
+  const scale = Math.min(c2d.width / srcW, c2d.height / srcH);
+  const dw = srcW * scale, dh = srcH * scale;
+  const ox = (c2d.width - dw) / 2, oy = (c2d.height - dh) / 2;
+
+  ctx.save();
+  if (mirror){ ctx.translate(c2d.width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(src, ox, oy, dw, dh);
+
+  const lms = res.landmarks && res.landmarks[0];
+  const wms = res.worldLandmarks && res.worldLandmarks[0];
+  if (lms){
+    ctx.lineWidth = 3;
+    CONNS.forEach(([a, b, col]) => {
+      if (lms[a].visibility < 0.4 || lms[b].visibility < 0.4) return;
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(ox + lms[a].x * dw, oy + lms[a].y * dh);
+      ctx.lineTo(ox + lms[b].x * dw, oy + lms[b].y * dh);
+      ctx.stroke();
+    });
+    lms.forEach((p, i) => {
+      if (p.visibility < 0.4) return;
+      ctx.fillStyle = (i <= 10) ? '#f78c6b' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ox + p.x * dw, oy + p.y * dh, 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+  ctx.restore();
+
+  // 3Dスケルトン更新 (MediaPipe worldLandmarks は Y下向きなので反転して床上に配置)
+  if (wms){
+    for (let i = 0; i < 33; i++){
+      const p = wms[i], m = jointMeshes[i];
+      m.visible = (p.visibility == null || p.visibility > 0.35);
+      m.position.set(mirror ? -p.x : p.x, -p.y + 0.95, -p.z);
+    }
+    CONNS.forEach(([a, b], idx) => {
+      const bm = boneMeshes[idx], ja = jointMeshes[a], jb = jointMeshes[b];
+      if (!ja.visible || !jb.visible){ bm.visible = false; return; }
+      tmpV.subVectors(jb.position, ja.position);
+      const len = tmpV.length();
+      if (len < 1e-4){ bm.visible = false; return; }
+      bm.visible = true;
+      bm.position.copy(midV.addVectors(ja.position, jb.position).multiplyScalar(0.5));
+      bm.scale.set(1, len, 1);
+      bm.quaternion.setFromUnitVectors(UP, tmpV.normalize());
+    });
+    anglesEl.textContent =
+      `左ひじ角度: ${calcDeg(wms[11],wms[13],wms[15])}° | 右ひじ角度: ${calcDeg(wms[12],wms[14],wms[16])}°\n` +
+      `左ひざ角度: ${calcDeg(wms[23],wms[25],wms[27])}° | 右ひざ角度: ${calcDeg(wms[24],wms[26],wms[28])}°`;
+  } else {
+    jointMeshes.forEach(m => m.visible = false);
+    boneMeshes.forEach(m => m.visible = false);
+    anglesEl.textContent = '人物が見つかりません';
+  }
+  statusEl.textContent = `${modelSel.value} | 推論: ${ms.toFixed(1)} ms ${fpsText}`;
+}
+
+/* ---- 画像処理 / カメラ処理 ---- */
+async function setMode(mode){
+  if (runMode === mode) return;
+  runMode = mode;
+  if (landmarker) await landmarker.setOptions({ runningMode: mode });
+}
+
+async function runImage(img){
+  currentImg = img;
+  dropHint.style.display = 'none';
+  if (!landmarker) return;
+  await setMode('IMAGE');
+  const t0 = performance.now();
+  const res = landmarker.detect(img);
+  drawResult(img, img.naturalWidth, img.naturalHeight, res, performance.now() - t0, false);
+}
+
+function loadImgFile(file){
+  if (!file) return;
+  stopCam();
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => { runImage(img); URL.revokeObjectURL(url); };
+  img.src = url;
+}
+
+document.getElementById('fileIn').addEventListener('change', e => loadImgFile(e.target.files[0]));
+const lp = document.getElementById('leftPane');
+lp.addEventListener('dragover', e => e.preventDefault());
+lp.addEventListener('drop', e => { e.preventDefault(); loadImgFile(e.dataTransfer.files[0]); });
+
+function stopCam(){
+  if (camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  camBtn.classList.remove('on'); camBtn.textContent = 'カメラ開始';
+}
+
+camBtn.addEventListener('click', async () => {
+  if (camStream){ stopCam(); return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    vid.srcObject = camStream;
+    await vid.play();
+    dropHint.style.display = 'none';
+    camBtn.classList.add('on'); camBtn.textContent = 'カメラ停止';
+    await setMode('VIDEO');
+    fpsCount = 0; fpsTimer = performance.now();
+  } catch(err){
+    statusEl.textContent = 'カメラ起動失敗: ' + err.message;
+  }
+});
+
+/* ---- メインループ ---- */
+let lastVidTime = -1;
+function loop(){
+  requestAnimationFrame(loop);
+  if (camStream && vid.readyState >= 2 && landmarker && runMode === 'VIDEO'){
+    if (vid.currentTime !== lastVidTime){
+      lastVidTime = vid.currentTime;
+      const now = performance.now();
+      const ts = now > lastTs ? now : lastTs + 0.1;
+      lastTs = ts;
+      const t0 = performance.now();
+      const res = landmarker.detectForVideo(vid, ts);
+      const dt = performance.now() - t0;
+      fpsCount++;
+      if (now - fpsTimer >= 500){
+        fpsText = `(${Math.round(fpsCount * 1000 / (now - fpsTimer))} FPS)`;
+        fpsCount = 0; fpsTimer = now;
+      }
+      drawResult(vid, vid.videoWidth, vid.videoHeight, res, dt, mirrorChk.checked);
+    }
+  }
+  ctrl.update();
+  ren3d.render(scene, cam3d);
+}
+loop();
+</script>
+</body>
+</html>

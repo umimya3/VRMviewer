@@ -20,7 +20,7 @@
     <div class="chip">
       <h1>VRMビューワー<span class="sub" id="vrmver">VRM 1.0 / 0.x</span></h1>
       <div id="loadmsg">モデルを読み込んでいます…</div>
-      <div id="buildstamp">JSビルド 2026-11-20.05</div>
+      <div id="buildstamp">JSビルド 2026-12-02.09</div>
     </div>
     <div class="chip" id="stats" hidden></div>
   </div>
@@ -51,8 +51,11 @@
       <button id="paneltoggle" aria-expanded="false" type="button">✕ パネルを閉じる（H）</button>
     </div>
     <div class="tabs" role="tablist">
-      <button class="tab-btn on" data-tab="motion" role="tab" aria-selected="true" type="button">動き</button>
+      <button class="tab-btn on" data-tab="move1" role="tab" aria-selected="true" type="button">うごき1</button>
+      <button class="tab-btn" data-tab="move2" role="tab" aria-selected="false" type="button">うごき2</button>
       <button class="tab-btn" data-tab="melee" role="tab" aria-selected="false" type="button">格闘</button>
+      <button class="tab-btn" data-tab="close" role="tab" aria-selected="false" type="button">近接武器</button>
+      <button class="tab-btn" data-tab="ranged" role="tab" aria-selected="false" type="button">遠距離武器</button>
       <button class="tab-btn" data-tab="expr" role="tab" aria-selected="false" type="button">表情</button>
       <button class="tab-btn" data-tab="look" role="tab" aria-selected="false" type="button">撮影</button>
       <button class="tab-btn" data-tab="model" role="tab" aria-selected="false" type="button">モデル</button>
@@ -85,11 +88,11 @@
     </div>
   </div>
 
-  <!-- ===== TAB 1: 動き（基本・剣・VS・EXVS・エモート・ポーズ・しっぽ） ===== -->
-  <div class="tab-pane on" id="tab-motion" role="tabpanel">
+  <!-- ===== TAB: うごき1（基本・感情・勝利敗北・ポーズ・しっぽ） ===== -->
+  <div class="tab-pane on" id="tab-move1" role="tabpanel">
     <section aria-labelledby="h-player">
       <h2 id="h-player">モーション一覧</h2>
-      <div id="motion-groups"></div>
+      <div id="move1-groups"></div>
       <p class="hint">ループ系以外は再生後に自動で待機ポーズへ戻ります。一時停止／シークで任意フレームを確認できます。</p>
     </section>
 
@@ -129,6 +132,14 @@
     </section>
   </div>
 
+  <!-- ===== TAB: うごき2（ゲーム的な動き） ===== -->
+  <div class="tab-pane" id="tab-move2" role="tabpanel">
+    <section aria-labelledby="h-move2">
+      <h2 id="h-move2">ゲーム的な動き</h2>
+      <div id="move2-groups"></div>
+    </section>
+  </div>
+
   <!-- ===== TAB 2: 格闘（徒手空拳・カンフー・東方不敗・サイヤ人） ===== -->
   <div class="tab-pane" id="tab-melee" role="tabpanel">
     <section aria-labelledby="h-melee-pose">
@@ -145,6 +156,26 @@
     <section aria-labelledby="h-melee">
       <h2 id="h-melee">徒手空拳モーション（22種）</h2>
       <div id="melee-groups"></div>
+    </section>
+  </div>
+
+  <!-- ===== TAB: 近接武器 ===== -->
+  <div class="tab-pane" id="tab-close" role="tabpanel">
+    <section aria-labelledby="h-close">
+      <h2 id="h-close">近接武器モーション</h2>
+      <div id="close-groups"></div>
+    </section>
+  </div>
+
+  <!-- ===== TAB: 遠距離武器 ===== -->
+  <div class="tab-pane" id="tab-ranged" role="tabpanel">
+    <section aria-labelledby="h-ranged">
+      <h2 id="h-ranged">遠距離武器モーション</h2>
+      <div id="ranged-groups"></div>
+      <h2>弾エフェクト（テスト発射）</h2>
+      <div class="row">
+        <button class="act" id="test-fire" type="button">弾を撃つ（色は押すたび切替）</button>
+      </div>
     </section>
   </div>
 
@@ -267,16 +298,26 @@
 <div id="errbox" role="alert"></div>
 
 <script src="assets/three.min.js"></script>
-<script src="js/core.js?v=2026-11-20.05"></script>
+<script src="js/core.js?v=2026-12-02.06"></script>
+<script src="js/shot_effects.js?v=2026-12-02.06"></script>
 <script src="js/motions/registry.js?v=2026-11-20.05"></script>
-<script src="js/motions/basic.js?v=2026-11-20.05"></script>
-<script src="js/motions/sword.js?v=2026-11-20.05"></script>
-<script src="js/motions/vs.js?v=2026-11-20.05"></script>
-<script src="js/motions/exvs.js?v=2026-11-20.05"></script>
-<script src="js/motions/exvs_sword.js?v=2026-11-20.05"></script>
-<script src="js/motions/emotes.js?v=2026-11-20.05"></script>
+<script src="js/motions/basic.js?v=2026-11-26.04"></script>
+<script src="js/motions/sword.js?v=2026-11-26.04"></script>
+<script src="js/motions/vs.js?v=2026-11-26.04"></script>
+<script src="js/motions/exvs.js?v=2026-11-26.04"></script>
+<script src="js/motions/exvs_sword.js?v=2026-11-26.04"></script>
+<script src="js/motions/emotes.js?v=2026-11-26.04"></script>
+<script src="js/motions/emotes_greeting.js?v=2026-12-02.01"></script>
+<script src="js/motions/emotes_emotion.js?v=2026-12-02.01"></script>
+<script src="js/motions/emotes_daily.js?v=2026-12-02.01"></script>
+<script src="js/motions/emotes_playful.js?v=2026-12-02.01"></script>
+<script src="js/motions/emotes_loop.js?v=2026-12-02.02"></script>
+<script src="js/motions/emotes_idol.js?v=2026-12-02.03"></script>
+<script src="js/motions/throw_actions.js?v=2026-12-02.04"></script>
+<script src="js/motions/weapon_unique_arts.js?v=2026-12-02.09"></script>
 <script src="js/motions/melee.js?v=2026-11-20.05"></script>
-    <script src="js/motions/shooting.js?v=2026-11-25.01"></script>
-<script src="js/ui.js?v=2026-11-20.05"></script>
+    <script src="js/motions/shooting.js?v=2026-11-26.06"></script>
+<script src="js/motions/melee_weapons.js?v=2026-11-26.07"></script>
+<script src="js/ui.js?v=2026-12-02.01"></script>
 </body>
 </html>

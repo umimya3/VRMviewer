@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VRM ホリスティック・モーキャップ＆撮影ラボ</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font:12px/1.4 system-ui,sans-serif; background:#12161f; color:#e6edf7; display:flex; flex-direction:column; height:100vh; }
+  header, footer { padding:6px 10px; background:#1b2230; border-bottom:1px solid #2d374b; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  footer { border-bottom:none; border-top:1px solid #2d374b; align-items:stretch; }
+  button, select, input[type=text], label.btn { background:#2b364b; color:#e6edf7; border:1px solid #3f4e6b; border-radius:5px; padding:4px 8px; font-size:12px; }
+  button, label.btn { cursor:pointer; }
+  button:hover, label.btn:hover { background:#374663; }
+  button.on { background:#2a6f97; border-color:#4ea8de; }
+  button.rec { background:#b23a48; border-color:#ff758f; font-weight:bold; }
+  input[type=file] { display:none; }
+  #status { margin-left:auto; font-family:monospace; color:#9ad1ff; }
+  main { flex:1; display:grid; grid-template-columns:1fr 1fr; min-height:0; }
+  .pane { position:relative; border-right:1px solid #2d374b; overflow:hidden; background:#0b0e14; display:flex; align-items:center; justify-content:center; }
+  .pane:last-child { border-right:none; }
+  canvas { display:block; width:100%; height:100%; }
+  .badge { position:absolute; top:8px; left:8px; background:rgba(15,20,30,.78); padding:3px 7px; border-radius:4px; font-size:11px; pointer-events:none; font-family:monospace; }
+  #countdown { position:absolute; inset:0; display:none; align-items:center; justify-content:center; font:900 96px/1 sans-serif; color:#fff; text-shadow:0 4px 24px rgba(0,0,0,.9); pointer-events:none; }
+  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .25s; }
+  #outCode { flex:1; min-width:260px; font:11px/1.35 monospace; background:#0e131c; color:#bfe3ff; border:1px solid #344158; border-radius:5px; padding:5px; resize:none; }
+  .colBtns { display:flex; flex-direction:column; gap:4px; }
+  video { display:none; }
+  @media (max-width:800px){ main { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.167.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.167.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <label class="btn">画像を開く<input id="imgIn" type="file" accept="image/*"></label>
+  <button id="camBtn">カメラ開始</button>
+  <label class="btn">VRMを開く<input id="vrmIn" type="file" accept=".vrm,.glb"></label>
+  <select id="aiModeSel">
+    <option value="poseFace" selected>Pose+顔表情 (GPU・高速)</option>
+    <option value="holistic">全身+表情+手指 (Holistic・CPU)</option>
+    <option value="poseOnly">Poseのみ (最軽量)</option>
+  </select>
+  <select id="mirrorSel">
+    <option value="mocap" selected>モーキャプ (右→右)</option>
+    <option value="mirror">鏡像 (VTuber風)</option>
+  </select>
+  <select id="wpnSel">
+    <option value="">武器: なし</option>
+    <option value="akm.glb">AKM</option>
+    <option value="pump_shotgun.glb">ショットガン</option>
+    <option value="sniper_rifle.glb">スナイパー</option>
+    <option value="javelin.glb">ジャベリン</option>
+    <option value="missile_pod_launcher.glb">ミサイルポッド</option>
+    <option value="harpoon_gun.glb">ハープーン</option>
+    <option value="flamethrower_wand.glb">火炎ワンド</option>
+    <option value="portable_gatling_gun.glb">ガトリング</option>
+    <option value="buri_sword.glb">鰤ソード</option>
+  </select>
+  <select id="timerSel">
+    <option value="0">即撮影</option>
+    <option value="3" selected>3秒</option>
+    <option value="5">5秒</option>
+  </select>
+  <button id="snapBtn" class="rec">撮影</button>
+  <button id="resumeBtn" style="display:none;">再開</button>
+  <span id="status">初期化中...</span>
+</header>
+<main>
+  <div class="pane" id="leftPane">
+    <canvas id="c2d"></canvas>
+    <div class="badge">カメラ / 画像（画像ファイルをここにドロップ）</div>
+    <div id="countdown"></div>
+    <video id="vid" autoplay playsinline muted></video>
+  </div>
+  <div class="pane" id="rightPane">
+    <div id="c3dWrap" style="width:100%;height:100%;"></div>
+    <div class="badge" id="vrmBadge">VRM（.vrmファイルをここにドロップ可）</div>
+  </div>
+</main>
+<footer>
+  <textarea id="outCode" rows="4" readonly placeholder="撮影時のボーン角度と表情データがここに出ます"></textarea>
+  <div class="colBtns">
+    <div style="display:flex;gap:4px;">
+      <input id="poseNameIn" type="text" value="pose" style="width:110px;" title="保存ファイル名の接頭辞">
+      <button id="dirBtn" title="Chrome/Edgeで指定すると撮影時に自動保存">保存フォルダ指定</button>
+      <label style="font-size:11px;display:flex;align-items:center;gap:3px;"><input id="autoSaveChk" type="checkbox" checked>撮影時保存</label>
+    </div>
+    <div style="display:flex;gap:4px;">
+      <button id="cpBtn">コードコピー</button>
+      <button id="saveSetBtn">比較画像+データを保存</button>
+    </div>
+  </div>
+</footer>
+<div id="flash"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FilesetResolver, PoseLandmarker, FaceLandmarker, HolisticLandmarker }
+  from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs';
+
+const URLS = {
+  wasm:     'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm',
+  pose:     'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task',
+  face:     'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+  holistic: 'https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/latest/holistic_landmarker.task'
+};
+const POSE_CONNS = [[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28],[0,2],[0,5],[2,7],[5,8],[9,10]];
+const HAND_CONNS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const EXPORT_BONES = ['spine','chest','neck','head','hips','rightUpperArm','rightLowerArm','rightHand','leftUpperArm','leftLowerArm','leftHand'];
+const ALL_BONES = EXPORT_BONES.concat(['leftUpperLeg','rightUpperLeg','leftLowerLeg','rightLowerLeg']);
+const FINGER_GROUPS = ['Thumb','Index','Middle','Ring','Little'];
+const FINGER_SEGS = ['Proximal','Intermediate','Distal'];
+const VRM0_EXPR = { joy:'happy', angry:'angry', sorrow:'sad', fun:'relaxed', neutral:'neutral', blink:'blink', blink_l:'blinkLeft', blink_r:'blinkRight', a:'aa', i:'ih', u:'ou', e:'ee', o:'oh' };
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status'), outCode = $('outCode'), vrmBadge = $('vrmBadge');
+const c2d = $('c2d'), ctx = c2d.getContext('2d'), vid = $('vid');
+const camBtn = $('camBtn'), snapBtn = $('snapBtn'), resumeBtn = $('resumeBtn');
+const aiModeSel = $('aiModeSel'), mirrorSel = $('mirrorSel'), wpnSel = $('wpnSel'), timerSel = $('timerSel');
+const cdEl = $('countdown'), flashEl = $('flash'), poseNameIn = $('poseNameIn');
+
+/* ---- Three.js & 任意VRM読込 ---- */
+const wrap3d = $('c3dWrap');
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x88bce8);
+const cam3d = new THREE.PerspectiveCamera(38, 1, 0.05, 50);
+const ren3d = new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+ren3d.outputColorSpace = THREE.SRGBColorSpace;
+wrap3d.appendChild(ren3d.domElement);
+const ctrl = new OrbitControls(cam3d, ren3d.domElement);
+ctrl.enableDamping = true;
+scene.add(new THREE.GridHelper(6, 12, 0x5d7a9c, 0x3b4e68));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4050, 1.1));
+const dl = new THREE.DirectionalLight(0xfff5ec, 1.4); dl.position.set(2,4,3); scene.add(dl);
+
+let vrmModel = null, bones = {}, smoothQ = {}, poseDeg = {}, exprBinds = {}, exprSlots = [], exprCur = {};
+let weaponHolder = null, currentWpn = null, modelName = 'model00.vrm';
+ALL_BONES.forEach(bn => { poseDeg[bn] = [0,0,0]; smoothQ[bn] = new THREE.Quaternion(); });
+
+function parseGlbJson(buf){
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67) return null;
+  const len = dv.getUint32(8, true);
+  for (let off = 12; off < len;){
+    const clen = dv.getUint32(off, true), ctype = dv.getUint32(off + 4, true);
+    if (ctype === 0x4E4F534A) return JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(buf, off + 8, clen)));
+    off += 8 + clen;
+  }
+  return null;
+}
+
+function disposeVrm(){
+  if (!vrmModel) return;
+  scene.remove(vrmModel);
+  vrmModel.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
+      Object.values(m).forEach(v => { if (v?.isTexture) v.dispose(); }); m.dispose();
+    });
+  });
+  vrmModel = null; bones = {}; exprBinds = {}; exprSlots = []; exprCur = {}; weaponHolder = null; currentWpn = null;
+}
+
+function attachWeapon(file){
+  if (!weaponHolder) return;
+  if (currentWpn){ weaponHolder.remove(currentWpn); currentWpn = null; }
+  if (!file) return;
+  new GLTFLoader().load('models/weapons/' + file, g => { currentWpn = g.scene; weaponHolder.add(currentWpn); });
+}
+wpnSel.addEventListener('change', () => attachWeapon(wpnSel.value));
+
+function loadVrmBuffer(buf, label){
+  const json = parseGlbJson(buf);
+  new GLTFLoader().parse(buf, '', gltf => {
+    disposeVrm();
+    modelName = label;
+    vrmModel = new THREE.Group();
+    const inner = gltf.scene;
+    const vrm1 = json?.extensions?.VRMC_vrm, vrm0 = !vrm1 && json?.extensions?.VRM;
+    if (vrm0) inner.rotation.y = Math.PI;
+    vrmModel.add(inner); scene.add(vrmModel);
+    vrmModel.updateMatrixWorld(true);
+
+    const byName = {}, nodes = json?.nodes || [];
+    vrmModel.traverse(o => {
+      if (o.isMesh) o.frustumCulled = false;
+      if (o.name) byName[o.name.replace(/\s+/g,'_').replace(/\./g,'')] = o;
+    });
+    const getNode = idx => {
+      const nm = nodes[idx]?.name;
+      return nm ? (inner.getObjectByName(nm) || byName[nm.replace(/\s+/g,'_').replace(/\./g,'')]) : null;
+    };
+    const reg = (bn, idx) => {
+      const obj = getNode(idx); if (!obj) return;
+      const wq = new THREE.Quaternion(); obj.getWorldQuaternion(wq);
+      bones[bn] = { obj, rest: obj.quaternion.clone(), restWorldQ: wq };
+      smoothQ[bn] = new THREE.Quaternion();
+    };
+    if (vrm1?.humanoid?.humanBones) Object.entries(vrm1.humanoid.humanBones).forEach(([k,v]) => reg(k, v.node));
+    else if (vrm0?.humanoid?.humanBones) vrm0.humanoid.humanBones.forEach(hb => { if (hb.bone && hb.node != null) reg(hb.bone, hb.node); });
+
+    // 表情バインド抽出
+    const seen = {}, pushBind = (res, mesh, idx, w) => {
+      if (!mesh.isMesh || !mesh.morphTargetInfluences || idx < 0 || idx >= mesh.morphTargetInfluences.length) return;
+      res.push({ mesh, index: idx, weight: w });
+      const key = mesh.uuid + ':' + idx;
+      if (!seen[key]){ seen[key] = true; exprSlots.push({ mesh, index: idx }); }
+    };
+    if (vrm1?.expressions){
+      const all = Object.assign({}, vrm1.expressions.preset, vrm1.expressions.custom);
+      Object.entries(all).forEach(([nm, def]) => {
+        const res = [];
+        (def.morphTargetBinds || []).forEach(b => {
+          const no = getNode(b.node); if (no) no.traverse(o => pushBind(res, o, b.index, b.weight ?? 1));
+        });
+        if (res.length){ exprBinds[nm] = { isBinary: !!def.isBinary, binds: res }; exprCur[nm] = 0; }
+      });
+    } else if (vrm0?.blendShapeMaster?.blendShapeGroups){
+      const meshes = json?.meshes || [];
+      vrm0.blendShapeMaster.blendShapeGroups.forEach(g => {
+        const raw = (g.presetName || '').toLowerCase();
+        const nm = (raw && raw !== 'unknown' && VRM0_EXPR[raw]) ? VRM0_EXPR[raw] : (g.name || raw);
+        if (!nm) return;
+        const res = [];
+        (g.binds || []).forEach(b => {
+          const w = b.weight == null ? 1 : b.weight / 100;
+          nodes.forEach((n, ni) => { if (n.mesh === b.mesh){ const no = getNode(ni); if (no) no.traverse(o => pushBind(res, o, b.index, w)); } });
+          if (!res.length && meshes[b.mesh]?.name){ const mo = inner.getObjectByName(meshes[b.mesh].name); if (mo) mo.traverse(o => pushBind(res, o, b.index, w)); }
+        });
+        if (res.length){ exprBinds[nm] = { isBinary: !!g.isBinary, binds: res }; exprCur[nm] = 0; }
+      });
+    }
+
+    if (bones.rightHand){
+      weaponHolder = new THREE.Group();
+      const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(0,-1,0), new THREE.Vector3(0,0,1), new THREE.Vector3(-1,0,0));
+      weaponHolder.quaternion.setFromRotationMatrix(m);
+      weaponHolder.position.set(0.005, 0.015, 0.045);
+      bones.rightHand.obj.add(weaponHolder);
+      if (wpnSel.value) attachWeapon(wpnSel.value);
+    }
+
+    // カメラ自動フィット
+    const box = new THREE.Box3().setFromObject(vrmModel), sz = box.getSize(new THREE.Vector3());
+    const h = Math.max(0.5, sz.y), cy = box.min.y + h * 0.52;
+    cam3d.position.set(0.25, cy + h * 0.08, h * 1.65);
+    ctrl.target.set(0, cy, 0);
+    vrmBadge.textContent = `VRM: ${label} (表情${Object.keys(exprBinds).length}種)`;
+  });
+}
+
+$('vrmIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (f) loadVrmBuffer(await f.arrayBuffer(), f.name);
+});
+$('rightPane').addEventListener('dragover', e => e.preventDefault());
+$('rightPane').addEventListener('drop', async e => {
+  e.preventDefault(); const f = e.dataTransfer.files[0];
+  if (f && /\.(vrm|glb)$/i.test(f.name)) loadVrmBuffer(await f.arrayBuffer(), f.name);
+});
+
+/* ---- 3Dリターゲット (体 + 顔 + 手首ロール + 指 + 52表情) ---- */
+const _pq = new THREE.Quaternion(), _tq = new THREE.Quaternion(), _dq = new THREE.Quaternion(), _e = new THREE.Euler();
+const _m0 = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _x0 = new THREE.Vector3(), _y0 = new THREE.Vector3(), _z0 = new THREE.Vector3();
+const _x1 = new THREE.Vector3(), _y1 = new THREE.Vector3(), _z1 = new THREE.Vector3();
+
+function rotFromTwoVecs(d0, p0, d1, p1){
+  _x0.copy(d0).normalize(); _z0.crossVectors(_x0, p0);
+  if (_z0.lengthSq() < 1e-6) _z0.set(0,0,1); _z0.normalize();
+  _y0.crossVectors(_z0, _x0).normalize(); _m0.makeBasis(_x0, _y0, _z0);
+  _x1.copy(d1).normalize(); _z1.crossVectors(_x1, p1);
+  if (_z1.lengthSq() < 1e-6) _z1.copy(_z0); _z1.normalize();
+  _y1.crossVectors(_z1, _x1).normalize(); _m1.makeBasis(_x1, _y1, _z1);
+  _m1.multiply(_m0.transpose());
+  return new THREE.Quaternion().setFromRotationMatrix(_m1);
+}
+
+function applyWorldRot(bn, worldRotQ, alpha){
+  const b = bones[bn]; if (!b) return;
+  b.obj.parent.updateWorldMatrix(true, false);
+  b.obj.parent.getWorldQuaternion(_pq);
+  _tq.copy(worldRotQ).multiply(b.restWorldQ);
+  _dq.copy(b.rest).invert().multiply(_pq.invert()).multiply(_tq);
+  smoothQ[bn].slerp(_dq, alpha);
+  b.obj.quaternion.copy(b.rest).multiply(smoothQ[bn]);
+  b.obj.updateMatrixWorld(true);
+  _e.setFromQuaternion(smoothQ[bn], 'XYZ');
+  poseDeg[bn] = [Math.round(_e.x * 180/Math.PI), Math.round(_e.y * 180/Math.PI), Math.round(_e.z * 180/Math.PI)];
+}
+
+function applyFaceExpressions(bsCats, isMirror, alpha){
+  if (!exprSlots.length) return;
+  const s = {};
+  (bsCats || []).forEach(c => s[c.categoryName] = c.score);
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const blinkL = clamp01(((s.eyeBlinkLeft || 0) - 0.14) * 1.45);
+  const blinkR = clamp01(((s.eyeBlinkRight || 0) - 0.14) * 1.45);
+  const jaw = s.jawOpen || 0, smile = ((s.mouthSmileLeft||0) + (s.mouthSmileRight||0)) * 0.5;
+  const pucker = s.mouthPucker || 0, funnel = s.mouthFunnel || 0;
+  const browDown = ((s.browDownLeft||0) + (s.browDownRight||0)) * 0.5;
+  const browUp = s.browInnerUp || 0, wide = ((s.eyeWideLeft||0) + (s.eyeWideRight||0)) * 0.5;
+  const frown = ((s.mouthFrownLeft||0) + (s.mouthFrownRight||0)) * 0.5;
+
+  const tgt = {
+    blinkLeft: isMirror ? blinkR : blinkL,
+    blinkRight: isMirror ? blinkL : blinkR,
+    blink: (blinkL + blinkR) * 0.5,
+    aa: clamp01((jaw - 0.08) * 1.4),
+    ih: clamp01(smile * 0.7 - jaw * 0.2),
+    ou: clamp01(Math.max(pucker, funnel * 0.8) - jaw * 0.3),
+    ee: clamp01(((s.mouthStretchLeft||0) + (s.mouthStretchRight||0)) * 0.5 + smile * 0.3),
+    oh: clamp01(funnel * 0.7 + jaw * 0.5 - pucker * 0.4),
+    happy: clamp01((smile - 0.25) * 1.6),
+    angry: clamp01((browDown - 0.25) * 1.8),
+    surprised: clamp01((browUp * 0.6 + wide * 0.6 - 0.25) * 1.5),
+    sad: clamp01((browUp * 0.5 + frown * 0.7 - 0.22) * 1.6)
+  };
+  for (const sl of exprSlots) sl.mesh.morphTargetInfluences[sl.index] = 0;
+  Object.entries(exprBinds).forEach(([nm, entry]) => {
+    const tv = tgt[nm] || 0;
+    exprCur[nm] = (exprCur[nm] || 0) + (tv - (exprCur[nm] || 0)) * alpha;
+    let v = entry.isBinary ? (exprCur[nm] > 0.5 ? 1 : 0) : exprCur[nm];
+    if (v <= 0.005) return;
+    for (const b of entry.binds) b.mesh.morphTargetInfluences[b.index] = Math.min(1, b.mesh.morphTargetInfluences[b.index] + v * b.weight);
+  });
+}
+
+function applyFingers(sidePrefix, hWorld, isMirror, alpha){
+  if (!hWorld || hWorld.length < 21) return;
+  const pt = i => new THREE.Vector3(isMirror ? -hWorld[i].x : hWorld[i].x, -hWorld[i].y, -hWorld[i].z);
+  const w = pt(0);
+  const bases = [[1,2,4],[5,6,8],[9,10,12],[13,14,16],[17,18,20]];
+  FINGER_GROUPS.forEach((fg, gi) => {
+    const [i0, i1, i2] = bases[gi];
+    const v1 = pt(i1).sub(gi === 0 ? pt(i0) : w).normalize(), v2 = pt(i2).sub(pt(i1)).normalize();
+    const ang = Math.acos(Math.max(-1, Math.min(1, v1.dot(v2))));
+    const curl = Math.max(0, Math.min(1, (ang - 0.15) / 1.4));
+    FINGER_SEGS.forEach((seg, si) => {
+      const b = bones[sidePrefix + fg + seg]; if (!b) return;
+      const deg = curl * (gi === 0 ? (si === 0 ? 28 : 42) : 68);
+      _e.set(gi === 0 ? 0 : -deg * Math.PI/180, 0, (gi === 0 ? (sidePrefix === 'right' ? 1 : -1) * deg * Math.PI/180 : 0));
+      _dq.setFromEuler(_e);
+      if (!smoothQ[b.obj.name]) smoothQ[b.obj.name] = new THREE.Quaternion();
+      smoothQ[b.obj.name].slerp(_dq, alpha);
+      b.obj.quaternion.copy(b.rest).multiply(smoothQ[b.obj.name]);
+    });
+  });
+}
+
+function retargetAll(res, isMirror, alpha){
+  if (!bones.hips) return;
+  const wms = res.poseWorldLandmarks?.[0] || res.worldLandmarks?.[0];
+  if (!wms) return;
+  const pt = i => new THREE.Vector3(isMirror ? -wms[i].x : wms[i].x, -wms[i].y, -wms[i].z);
+  const vis = i => (wms[i].visibility == null || wms[i].visibility > 0.35);
+  const [L, R] = isMirror ? [[12,14,16,18,20,24,26,28,8,5],[11,13,15,17,19,23,25,27,7,2]]
+                          : [[11,13,15,17,19,23,25,27,7,2],[12,14,16,18,20,24,26,28,8,5]];
+
+  const lHip = pt(L[5]), rHip = pt(R[5]), lSh = pt(L[0]), rSh = pt(R[0]);
+  const hipMid = lHip.clone().add(rHip).multiplyScalar(0.5), shMid = lSh.clone().add(rSh).multiplyScalar(0.5);
+  const upSpine = shMid.clone().sub(hipMid); if (upSpine.lengthSq() < 1e-4) upSpine.set(0,1,0); upSpine.normalize();
+  const hipLeft = lHip.clone().sub(rHip); if (hipLeft.lengthSq() < 1e-4) hipLeft.set(1,0,0);
+  const hipQ = rotFromTwoVecs(new THREE.Vector3(0,1,0), new THREE.Vector3(1,0,0), upSpine, hipLeft);
+  const shLeft = lSh.clone().sub(rSh); if (shLeft.lengthSq() < 1e-4) shLeft.copy(hipLeft);
+  const chQ = rotFromTwoVecs(new THREE.Vector3(0,1,0), new THREE.Vector3(1,0,0), upSpine, shLeft);
+  applyWorldRot('hips', hipQ, alpha);
+  applyWorldRot('spine', new THREE.Quaternion().slerpQuaternions(hipQ, chQ, 0.45), alpha);
+  applyWorldRot('chest', chQ, alpha);
+
+  // 頭（顔行列優先 → 目/鼻/耳フォールバック）
+  let headQ = null;
+  const fmat = res.facialTransformationMatrixes?.[0]?.data;
+  if (fmat){
+    _m0.fromArray(fmat);
+    _e.setFromRotationMatrix(_m0, 'YXZ');
+    const yaw = isMirror ? -_e.y : _e.y, pitch = -_e.x, roll = isMirror ? -_e.z : _e.z;
+    headQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'));
+  } else if (vis(0)){
+    const pL = vis(L[8]) ? pt(L[8]) : pt(L[9]), pR = vis(R[8]) ? pt(R[8]) : pt(R[9]);
+    const headLeft = pL.clone().sub(pR), mid = pL.clone().add(pR).multiplyScalar(0.5);
+    const noseDir = pt(0).sub(mid);
+    if (headLeft.lengthSq() > 1e-5 && noseDir.lengthSq() > 1e-5){
+      headQ = rotFromTwoVecs(new THREE.Vector3(0,0,1), new THREE.Vector3(1,0,0), noseDir.normalize(), headLeft);
+    }
+  }
+  if (headQ){
+    applyWorldRot('neck', new THREE.Quaternion().slerpQuaternions(chQ, headQ, 0.45), alpha);
+    applyWorldRot('head', headQ, alpha);
+  }
+
+  // 腕＋手首（Holistic手ワールドがあれば手首ロールを精密算出）
+  const hLeftW  = isMirror ? res.rightHandWorldLandmarks?.[0] : res.leftHandWorldLandmarks?.[0];
+  const hRightW = isMirror ? res.leftHandWorldLandmarks?.[0]  : res.rightHandWorldLandmarks?.[0];
+  const doArm = (side, ids, restDir, hw) => {
+    const sh = pt(ids[0]), el = pt(ids[1]), wr = pt(ids[2]);
+    const u = el.clone().sub(sh), f = wr.clone().sub(el);
+    if (u.lengthSq() < 1e-4 || f.lengthSq() < 1e-4) return;
+    u.normalize(); f.normalize();
+    const bc = (side === 'R') ? u.clone().cross(f) : f.clone().cross(u);
+    const pole = new THREE.Vector3(0,1,0).lerp(bc.lengthSq() > 1e-5 ? bc.normalize() : new THREE.Vector3(0,1,0), Math.min(1, bc.length() * 2.5));
+    applyWorldRot(side === 'R' ? 'rightUpperArm' : 'leftUpperArm', rotFromTwoVecs(restDir, new THREE.Vector3(0,1,0), u, pole), alpha);
+    applyWorldRot(side === 'R' ? 'rightLowerArm' : 'leftLowerArm', rotFromTwoVecs(restDir, new THREE.Vector3(0,1,0), f, pole), alpha);
+
+    if (hw && hw.length >= 21){
+      const hp = i => new THREE.Vector3(isMirror ? -hw[i].x : hw[i].x, -hw[i].y, -hw[i].z);
+      const w0 = hp(0), midKn = hp(9).sub(w0).normalize();
+      const idxBase = hp(5), pnkBase = hp(17);
+      const across = (side === 'R') ? idxBase.sub(pnkBase) : pnkBase.sub(idxBase); // 親指側→小指側と手ひら法線計算用
+      const palmNormal = (side === 'R') ? midKn.clone().cross(across) : across.clone().cross(midKn);
+      if (palmNormal.lengthSq() > 1e-5){
+        // Tポーズ時は手の甲(+Y_w)が上なので、palmNormalの逆が甲
+        const handUp = palmNormal.normalize().negate();
+        applyWorldRot(side === 'R' ? 'rightHand' : 'leftHand', rotFromTwoVecs(restDir, new THREE.Vector3(0,1,0), midKn, handUp), alpha * 0.8);
+      }
+      applyFingers(side === 'R' ? 'right' : 'left', hw, isMirror, alpha);
+    } else if (vis(ids[3]) && vis(ids[4])){
+      const tip = pt(ids[3]).add(pt(ids[4])).multiplyScalar(0.5).sub(wr);
+      if (tip.lengthSq() > 1e-4) applyWorldRot(side === 'R' ? 'rightHand' : 'leftHand', rotFromTwoVecs(restDir, new THREE.Vector3(0,1,0), tip.normalize(), pole), alpha * 0.65);
+    }
+  };
+  doArm('R', R, new THREE.Vector3(-1,0,0), hRightW);
+  doArm('L', L, new THREE.Vector3(1,0,0), hLeftW);
+
+  // 脚
+  const doLeg = (side, ids) => {
+    if (!vis(ids[6]) || !vis(ids[7])){
+      applyWorldRot(side === 'R' ? 'rightUpperLeg' : 'leftUpperLeg', hipQ, alpha);
+      applyWorldRot(side === 'R' ? 'rightLowerLeg' : 'leftLowerLeg', hipQ, alpha);
+      return;
+    }
+    const hip = pt(ids[5]), knee = pt(ids[6]), ank = pt(ids[7]);
+    const fwd = new THREE.Vector3(0,0,1).applyQuaternion(hipQ);
+    applyWorldRot(side === 'R' ? 'rightUpperLeg' : 'leftUpperLeg', rotFromTwoVecs(new THREE.Vector3(0,-1,0), fwd, knee.clone().sub(hip).normalize(), fwd), alpha);
+    applyWorldRot(side === 'R' ? 'rightLowerLeg' : 'leftLowerLeg', rotFromTwoVecs(new THREE.Vector3(0,-1,0), fwd, ank.clone().sub(knee).normalize(), fwd), alpha);
+  };
+  doLeg('R', R); doLeg('L', L);
+
+  // 表情
+  if (res.faceBlendshapes?.[0]?.categories) applyFaceExpressions(res.faceBlendshapes[0].categories, isMirror, alpha);
+}
+
+function updateCodeBox(){
+  const p = poseDeg, ex = {};
+  Object.entries(exprCur).forEach(([k,v]) => { if (v > 0.08) ex[k] = Number(v.toFixed(2)); });
+  outCode.value =
+`${poseNameIn.value || 'pose'}: {
+  spine:[${p.spine}], chest:[${p.chest}], neck:[${p.neck}], head:[${p.head}], hips:[${p.hips}],
+  rightUpperArm:[${p.rightUpperArm}], rightLowerArm:[${p.rightLowerArm}], rightHand:[${p.rightHand}],
+  leftUpperArm:[${p.leftUpperArm}], leftLowerArm:[${p.leftLowerArm}], leftHand:[${p.leftHand}]
+}
+// legs: L[${p.leftUpperLeg}/${p.leftLowerLeg[0]}] R[${p.rightUpperLeg}/${p.rightLowerLeg[0]}] | expr:${JSON.stringify(ex)}`;
+}
+
+/* ---- AIタスク管理（3モード） ---- */
+let vision = null, poseLM = null, faceLM = null, holLM = null;
+let runMode = 'IMAGE', aiMode = 'poseFace', camStream = null, currentImg = null, frozen = false, lastTs = 0, lastVidTime = -1;
+
+async function setupAI(){
+  aiMode = aiModeSel.value;
+  statusEl.textContent = `${aiMode} 読込中...`;
+  if (!vision) vision = await FilesetResolver.forVisionTasks(URLS.wasm);
+  [poseLM, faceLM, holLM].forEach(x => x?.close());
+  poseLM = faceLM = holLM = null;
+
+  if (aiMode === 'holistic'){
+    holLM = await HolisticLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: URLS.holistic, delegate: 'CPU' },
+      runningMode: runMode, outputFaceBlendshapes: true,
+      minPoseDetectionConfidence: 0.45, minFaceDetectionConfidence: 0.45, minHandLandmarksConfidence: 0.45
+    });
+  } else {
+    poseLM = await PoseLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: URLS.pose, delegate: 'GPU' }, runningMode: runMode, numPoses: 1
+    });
+    if (aiMode === 'poseFace'){
+      faceLM = await FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: URLS.face, delegate: 'GPU' }, runningMode: runMode, numFaces: 1,
+        outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true
+      });
+    }
+  }
+  statusEl.textContent = `${aiMode} 準備完了`;
+  if (runMode === 'IMAGE' && currentImg) runImage(currentImg);
+}
+Promise.all([fetch('models/model00.vrm').then(r => r.arrayBuffer()).then(b => loadVrmBuffer(b, 'model00.vrm')), setupAI()])
+  .catch(e => statusEl.textContent = 'エラー: ' + e.message);
+aiModeSel.addEventListener('change', () => setupAI());
+
+async function ensureRunMode(mode){
+  if (runMode === mode) return;
+  runMode = mode;
+  try {
+    if (poseLM) await poseLM.setOptions({ runningMode: mode });
+    if (faceLM) await faceLM.setOptions({ runningMode: mode });
+    if (holLM)  await holLM.setOptions({ runningMode: mode });
+  } catch(e){ await setupAI(); }
+}
+
+function drawPts(lms, conns, col, ox, oy, dw, dh, checkVis){
+  if (!lms) return;
+  ctx.strokeStyle = col; ctx.lineWidth = 2;
+  conns.forEach(([a,b]) => {
+    if (checkVis && (lms[a].visibility < 0.35 || lms[b].visibility < 0.35)) return;
+    ctx.beginPath(); ctx.moveTo(ox + lms[a].x * dw, oy + lms[a].y * dh); ctx.lineTo(ox + lms[b].x * dw, oy + lms[b].y * dh); ctx.stroke();
+  });
+}
+
+function handleFrame(src, sw, sh, res, ms, alpha){
+  const isMir = (mirrorSel.value === 'mirror') && !!camStream;
+  const lp = $('leftPane'); c2d.width = lp.clientWidth; c2d.height = lp.clientHeight;
+  const sc = Math.min(c2d.width / sw, c2d.height / sh), dw = sw * sc, dh = sh * sc;
+  const ox = (c2d.width - dw) / 2, oy = (c2d.height - dh) / 2;
+  ctx.clearRect(0,0,c2d.width,c2d.height);
+  ctx.save();
+  if (isMir){ ctx.translate(c2d.width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(src, ox, oy, dw, dh);
+  drawPts(res.poseLandmarks?.[0] || res.landmarks?.[0], POSE_CONNS, '#00e5ff', ox, oy, dw, dh, true);
+  drawPts(res.leftHandLandmarks?.[0], HAND_CONNS, '#06d6a0', ox, oy, dw, dh, false);
+  drawPts(res.rightHandLandmarks?.[0], HAND_CONNS, '#ffd166', ox, oy, dw, dh, false);
+  if (res.faceLandmarks?.[0]){
+    ctx.fillStyle = '#ff758f';
+    for (let i = 0; i < res.faceLandmarks[0].length; i += 6){
+      const fp = res.faceLandmarks[0][i];
+      ctx.fillRect(ox + fp.x * dw - 1, oy + fp.y * dh - 1, 2, 2);
+    }
+  }
+  ctx.restore();
+
+  retargetAll(res, isMir, alpha);
+  updateCodeBox();
+  statusEl.textContent = `${aiMode} | ${ms.toFixed(0)} ms`;
+}
+
+function runDetections(input, isVid, ts){
+  const t0 = performance.now();
+  let merged = {};
+  if (aiMode === 'holistic' && holLM){
+    merged = isVid ? holLM.detectForVideo(input, ts) : holLM.detect(input);
+  } else if (poseLM){
+    const pr = isVid ? poseLM.detectForVideo(input, ts) : poseLM.detect(input);
+    merged = { poseLandmarks: pr.landmarks, poseWorldLandmarks: pr.worldLandmarks };
+    if (faceLM){
+      const fr = isVid ? faceLM.detectForVideo(input, ts) : faceLM.detect(input);
+      merged.faceLandmarks = fr.faceLandmarks;
+      merged.faceBlendshapes = fr.faceBlendshapes;
+      merged.facialTransformationMatrixes = fr.facialTransformationMatrixes;
+    }
+  }
+  return { res: merged, ms: performance.now() - t0 };
+}
+
+async function runImage(img){
+  currentImg = img; frozen = false; resumeBtn.style.display = 'none';
+  await ensureRunMode('IMAGE');
+  const { res, ms } = runDetections(img, false, 0);
+  handleFrame(img, img.naturalWidth, img.naturalHeight, res, ms, 1.0);
+}
+
+const loadImg = f => {
+  if (!f) return; stopCam();
+  const u = URL.createObjectURL(f), img = new Image();
+  img.onload = () => { runImage(img); URL.revokeObjectURL(u); }; img.src = u;
+};
+$('imgIn').addEventListener('change', e => loadImg(e.target.files[0]));
+$('leftPane').addEventListener('dragover', e => e.preventDefault());
+$('leftPane').addEventListener('drop', e => { e.preventDefault(); loadImg(e.dataTransfer.files[0]); });
+
+function stopCam(){
+  if (camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  camBtn.classList.remove('on'); camBtn.textContent = 'カメラ開始';
+}
+camBtn.addEventListener('click', async () => {
+  if (camStream){ stopCam(); return; }
+  camStream = await navigator.mediaDevices.getUserMedia({ video:{ width:640, height:480 } });
+  vid.srcObject = camStream; await vid.play();
+  frozen = false; resumeBtn.style.display = 'none';
+  camBtn.classList.add('on'); camBtn.textContent = 'カメラ停止';
+  await ensureRunMode('VIDEO');
+});
+
+/* ---- デバッグ用比較画像 + データ一括保存 ---- */
+let dirHandle = null;
+$('dirBtn').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker){ alert('このブラウザはフォルダ指定に未対応です（通常ダウンロードが使われます）'); return; }
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode:'readwrite' });
+    $('dirBtn').classList.add('on'); $('dirBtn').textContent = 'フォルダ指定済';
+  } catch(e){}
+});
+
+function buildCompareBlob(){
+  ren3d.render(scene, cam3d);
+  const w1 = c2d.width || 640, h1 = c2d.height || 480;
+  const w2 = ren3d.domElement.width || 640, h2 = ren3d.domElement.height || 480;
+  const H = 480, cw1 = Math.round(w1 * H / h1), cw2 = Math.round(w2 * H / h2);
+  const cv = document.createElement('canvas'); cv.width = cw1 + cw2; cv.height = H + 54;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#0f141e'; g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(c2d, 0, 0, cw1, H);
+  g.drawImage(ren3d.domElement, cw1, 0, cw2, H);
+  g.fillStyle = '#d7ecff'; g.font = '13px monospace';
+  const tsStr = new Date().toLocaleString();
+  g.fillText(`${poseNameIn.value || 'pose'} | ${modelName} | ${tsStr}`, 10, H + 20);
+  g.fillText(`R_arm:${poseDeg.rightUpperArm} / R_hand:${poseDeg.rightHand} | L_arm:${poseDeg.leftUpperArm}`, 10, H + 42);
+  return new Promise(res => cv.toBlob(res, 'image/png'));
+}
+
+async function saveDebugSet(){
+  const d = new Date(), pad = n => String(n).padStart(2,'0');
+  const stamp = `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const base = `${(poseNameIn.value || 'pose').replace(/[^\w-]+/g,'_')}_${stamp}`;
+  const pngBlob = await buildCompareBlob();
+  const txtBlob = new Blob([outCode.value + '\n'], { type:'text/plain' });
+
+  const writeOrDl = async (fname, blob) => {
+    if (dirHandle){
+      try {
+        const fh = await dirHandle.getFileHandle(fname, { create:true });
+        const wr = await fh.createWritable(); await wr.write(blob); await wr.close();
+        return;
+      } catch(e){}
+    }
+    const a = document.createElement('a'), u = URL.createObjectURL(blob);
+    a.href = u; a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000);
+  };
+  await writeOrDl(base + '_compare.png', pngBlob);
+  await writeOrDl(base + '_data.txt', txtBlob);
+  statusEl.textContent = `保存完了: ${base}`;
+}
+$('saveSetBtn').addEventListener('click', saveDebugSet);
+
+/* ---- カウントダウン撮影 ---- */
+let cdTimer = null;
+snapBtn.addEventListener('click', () => {
+  if (cdTimer) return;
+  let sec = parseInt(timerSel.value, 10);
+  const take = async () => {
+    frozen = true; resumeBtn.style.display = ''; cdEl.style.display = 'none';
+    flashEl.style.opacity = '0.85'; setTimeout(() => flashEl.style.opacity = '0', 60);
+    updateCodeBox();
+    if ($('autoSaveChk').checked) await saveDebugSet();
+    else statusEl.textContent = '撮影完了（フリーズ中）';
+  };
+  if (sec <= 0){ take(); return; }
+  cdEl.style.display = 'flex'; cdEl.textContent = sec;
+  cdTimer = setInterval(() => {
+    sec--;
+    if (sec <= 0){ clearInterval(cdTimer); cdTimer = null; take(); }
+    else cdEl.textContent = sec;
+  }, 1000);
+});
+resumeBtn.addEventListener('click', () => { frozen = false; resumeBtn.style.display = 'none'; });
+$('cpBtn').addEventListener('click', () => {
+  navigator.clipboard?.writeText(outCode.value);
+  const b = $('cpBtn'); b.textContent = 'コピー済!'; setTimeout(() => b.textContent = 'コードコピー', 1000);
+});
+
+function resize(){
+  const w = wrap3d.clientWidth, h = wrap3d.clientHeight;
+  cam3d.aspect = w / Math.max(1, h); cam3d.updateProjectionMatrix(); ren3d.setSize(w, h);
+}
+window.addEventListener('resize', resize); resize();
+
+function loop(){
+  requestAnimationFrame(loop);
+  if (!frozen && camStream && vid.readyState >= 2){
+    if (vid.currentTime !== lastVidTime){
+      lastVidTime = vid.currentTime;
+      const now = performance.now(), ts = now > lastTs ? now : lastTs + 0.1; lastTs = ts;
+      const { res, ms } = runDetections(vid, true, ts);
+      handleFrame(vid, vid.videoWidth, vid.videoHeight, res, ms, 0.40);
+    }
+  }
+  ctrl.update();
+  ren3d.render(scene, cam3d);
+}
+loop();
+</script>
+</body>
+</html>

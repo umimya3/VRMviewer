@@ -4,7 +4,7 @@
 var BURST_SHOTS = [0.55, 0.66, 0.77];
 var BURST_AMPS  = [0.7, 0.7, 1.0];
 
-V.registerMotions({ id:'sword', label:'鰤ソード', open:true }, [
+var SWORD_MOTIONS = [
   {
     id:'chop', label:'必殺・真っ向唐竹割り', loop:false, duration:2.60,
     fn:function(el, w, c){
@@ -264,6 +264,28 @@ V.registerMotions({ id:'sword', label:'鰤ソード', open:true }, [
       }
     }
   }
-]);
+];
+/* ガードは近接武器用 (guard) と射撃武器用 (guard_gun) で同じポーズを共有する */
+(function(){
+  var guardDef = null;
+  SWORD_MOTIONS.forEach(function(m){
+    if (m.id === 'guard'){ guardDef = m; m.label = '鰤ガード（近接武器）'; }
+  });
+  if (guardDef) SWORD_MOTIONS.push({ id:'guard_gun', label:'鰤ガード（射撃武器）', loop:guardDef.loop, duration:guardDef.duration, fn:guardDef.fn });
+})();
+
+(function(){
+  var GROUPS = [
+    { def:{ id:'sword', label:'鰤ソード', open:true, tab:'close' }, ids:['chop','spin','thrust','bat','guard'] },
+    { def:{ id:'buri_rifle', label:'鰤ライフル', open:true, tab:'ranged' }, ids:['shot1','burst'] },
+    { def:{ id:'buri_guard', label:'鰤ガード', open:true, tab:'ranged' }, ids:['guard_gun'] },
+    { def:{ id:'sword_move', label:'回避', open:true, tab:'move2' }, ids:['roll'] }
+  ];
+  GROUPS.forEach(function(g){
+    var list = SWORD_MOTIONS.filter(function(m){ return g.ids.indexOf(m.id) >= 0; });
+    if (list.length) V.registerMotions(g.def, list);
+  });
+})();
+
 
 })(window.VRMViewer);

@@ -22,6 +22,23 @@ function checkStaleCopy(){
     }).catch(function(){});
   } catch(e){}
 }
+/* Build stamp color: the version's last digit picks the text color by the
+   resistor color code (0 black / 1 brown / 2 red / 3 orange / 4 yellow /
+   5 green / 6 blue / 7 violet / 8 gray / 9 white), so a changed build is
+   visible at a glance. The gray halo keeps black (dark theme) and white
+   (light theme) readable. */
+(function colorBuildStamp(){
+  var el = document.getElementById('buildstamp');
+  if (!el || !V.BUILD_ID) return;
+  var RC = ['#000000', '#a52a2a', '#e53935', '#fb8c00', '#f9a825',
+            '#43a047', '#1e88e5', '#8e24aa', '#757575', '#fafafa'];
+  var d = parseInt(V.BUILD_ID.slice(-1), 10);
+  if (isNaN(d)) return;
+  el.innerHTML = 'JSビルド <span style="color:' + RC[d] +
+    ';font-weight:700;text-shadow:0 0 3px rgba(128,128,128,.9)">' +
+    V.BUILD_ID + '</span>';
+})();
+
 window.addEventListener('load', function(){ setTimeout(checkStaleCopy, 600); });
 var staleCloseBtn = document.getElementById('stale-close');
 if (staleCloseBtn) staleCloseBtn.addEventListener('click', function(){
@@ -61,7 +78,7 @@ document.querySelectorAll('.tab-btn').forEach(function(btn){
       p.classList.toggle('on', p.id === 'tab-' + id);
     });
     if (motionPlayerWrap){
-      motionPlayerWrap.hidden = (id !== 'motion' && id !== 'melee');
+      motionPlayerWrap.hidden = ['move1','move2','melee','close','ranged'].indexOf(id) < 0;
     }
   });
 });
@@ -75,14 +92,18 @@ var mpRestartBtn = document.getElementById('mp-restart');
 var mpStopBtn = document.getElementById('mp-stop');
 
 (function buildMotionButtons(){
-  var mainContainer = document.getElementById('motion-groups');
-  var meleeContainer = document.getElementById('melee-groups');
-  if (mainContainer) mainContainer.innerHTML = '';
-  if (meleeContainer) meleeContainer.innerHTML = '';
+  var containers = {
+    move1: document.getElementById('move1-groups'),
+    move2: document.getElementById('move2-groups'),
+    melee: document.getElementById('melee-groups'),
+    close: document.getElementById('close-groups'),
+    ranged: document.getElementById('ranged-groups')
+  };
+  Object.keys(containers).forEach(function(k){ if (containers[k]) containers[k].innerHTML = ''; });
   if (!V.MOTION_GROUPS) return;
 
   V.MOTION_GROUPS.forEach(function(grp){
-    var target = (grp.tab === 'melee' && meleeContainer) ? meleeContainer : mainContainer;
+    var target = containers[grp.tab] || containers.move1;
     if (!target) return;
     var det = document.createElement('details');
     det.className = 'grp';

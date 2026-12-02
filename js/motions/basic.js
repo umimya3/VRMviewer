@@ -1,7 +1,7 @@
 (function(V){
 "use strict";
 
-V.registerMotions({ id:'basic', label:'基本モーション', open:true }, [
+V.registerMotions({ id:'basic', label:'基本モーション', open:true, tab:'move1' }, [
   {
     id:'walk', label:'歩く', loop:true, duration:1.15,
     fn:function(el, w, c){

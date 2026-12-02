@@ -1,7 +1,7 @@
 (function(V){
 "use strict";
 
-V.registerMotions({ id:'exvs', label:'EXVSシステム・長物武装', open:true }, [
+var EXVS_MOTIONS = [
   {
     // オーバーヒート着地（大硬直）：膝をつき肩で息をして大きな隙を晒す
     id:'oh_landing', label:'オバヒ着地（大硬直）', loop:false, duration:2.20,
@@ -260,6 +260,17 @@ V.registerMotions({ id:'exvs', label:'EXVSシステム・長物武装', open:tru
       }
     }
   }
-]);
+];
+(function(){
+  var GROUPS = [
+    { def:{ id:'exvs_sys', label:'EXVS システム（着地・復帰）', open:true, tab:'move2' }, ids:['oh_landing','landing','fall','forced_down','air_recovery','respawn'] },
+    { def:{ id:'exvs_shot', label:'EXVS 射撃・ビーム', open:true, tab:'ranged' }, ids:['turn_shot','gerobi'] }
+  ];
+  GROUPS.forEach(function(g){
+    var list = EXVS_MOTIONS.filter(function(m){ return g.ids.indexOf(m.id) >= 0; });
+    if (list.length) V.registerMotions(g.def, list);
+  });
+})();
+
 
 })(window.VRMViewer);

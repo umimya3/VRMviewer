@@ -1,7 +1,7 @@
 (function(V){
 "use strict";
 
-V.registerMotions({ id:'exvs_sword', label:'EXVS 剣格闘（各種武装・コマンド）', open:true }, [
+V.registerMotions({ id:'exvs_sword', label:'EXVS 剣格闘（各種武装・コマンド）', open:true, tab:'close' }, [
   {
     // 横格闘（右回り込み）：右へ大きく回り込みながら水平一閃
     id:'side_slash_r', label:'横格闘（右回り込み）', loop:false, duration:1.15,

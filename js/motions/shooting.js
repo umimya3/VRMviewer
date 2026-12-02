@@ -15,16 +15,20 @@
 "use strict";
 
 // === PORTABLE-BEGIN ===
+/* 装着オフセット p の既定値は model00.vrm の実測 (魚の尾の重心位置と、指を曲げたときの
+   グリップ中心) から決めた手ローカル座標 [0.000, 0.050, -0.010]。以前の値は手首寄り +
+   手の甲側にずれていて、銃が手から浮いて見えた。武器ごとの微調整は p / r で行う。 */
 var GUN_WEAPONS = {
-  sword:   { label:'鰤ソード',          file:'buri_sword.glb',         p:[0.010,0.020,0.010], r:[0,0,0], hold:'sword' },
-  akm:     { label:'AKM',              file:'akm.glb',                  p:[0.005,0.005,0.040], r:[0,0,0], hold:'assault' },
-  shotgun: { label:'ポンプショットガン', file:'pump_shotgun.glb',        p:[0.005,0.005,0.040], r:[0,0,0], hold:'assault' },
-  sniper:  { label:'スナイパーライフル', file:'sniper_rifle.glb',        p:[0.005,0.000,0.045], r:[0,0,0], hold:'assault' },
-  javelin: { label:'ジャベリン',        file:'javelin.glb',              p:[0.010,0.020,0.072], r:[0,0,0], hold:'shoulder_carry' },
-  pod:     { label:'ミサイルポッド',     file:'missile_pod_launcher.glb', p:[0.000,0.010,0.055], r:[0,0,0], hold:'carry' },
-  harpoon: { label:'ハープーンガン',     file:'harpoon_gun.glb',          p:[0.005,0.005,0.040], r:[0,0,0], hold:'assault' },
-  flame:   { label:'火炎放射ワンド',     file:'flamethrower_wand.glb',    p:[0.005,0.010,0.025], r:[0,0,0], hold:'wand' },
-  gatling: { label:'ガトリング',        file:'portable_gatling_gun.glb', p:[0.005,0.005,0.045], r:[0,0,0], hold:'hip' }
+  sword:   { label:'鰤ソード',          file:'buri_sword.glb',         p:[0.000,0.050,-0.010], r:[0,0,0], hold:'sword' },
+  buririfle: { label:'鰤ライフル',      file:'buri_rifle.glb',         p:[0.000,0.050,-0.010], r:[0,0,0], hold:'assault' },
+  akm:     { label:'AKM',              file:'akm.glb',                  p:[0.000,0.050,-0.010], r:[0,0,0], hold:'assault' },
+  shotgun: { label:'ポンプショットガン', file:'pump_shotgun.glb',        p:[0.000,0.050,-0.010], r:[0,0,0], hold:'assault' },
+  sniper:  { label:'スナイパーライフル', file:'sniper_rifle.glb',        p:[0.000,0.050,-0.010], r:[0,0,0], hold:'assault' },
+  javelin: { label:'ジャベリン',        file:'javelin.glb',              p:[0.000,0.050,-0.010], r:[0,0,0], hold:'shoulder_carry' },
+  pod:     { label:'ミサイルポッド',     file:'missile_pod_launcher.glb', p:[0.000,0.050,-0.010], r:[0,0,0], hold:'carry' },
+  harpoon: { label:'ハープーンガン',     file:'harpoon_gun.glb',          p:[0.000,0.050,-0.010], r:[0,0,0], hold:'assault' },
+  flame:   { label:'火炎放射ワンド',     file:'flamethrower_wand.glb',    p:[0.000,0.050,-0.010], r:[0,0,0], hold:'wand' },
+  gatling: { label:'ガトリング',        file:'portable_gatling_gun.glb', p:[0.000,0.050,-0.010], r:[0,0,0], hold:'hip' }
 };
 
 var GUN_STAND = {
@@ -445,18 +449,34 @@ var GUN_MOTIONS = [
 V.GUN_WEAPONS = GUN_WEAPONS;
 V.GUN_MOTIONS = GUN_MOTIONS;
 
+/* melee_weapons.js 連携 (2026-11-26 追加): 銃器側の装備関数を公開し、
+   格闘武器の装備中フラグ (V.meleeArmed) を可視判定で参照する。
+   格闘武器が装備されている間は銃器を表示せず、銃器/鰤ソードが装備されたら
+   格闘武器側へ解除通知 (V.onMeleeDisarm) を送る。 */
+V.gunEquip = equip;
+V.meleeArmed = false;
+V.gunEquippedId = null;
+
 /* ============ ビューワー統合 (ここから先はビューワー専用) ============ */
 var WEAPON_DIR = 'models/weapons/';
 var state = { equipped:null, holder:null, loaded:{}, failed:{}, lastHand:null, lastMotion:'' };
-var byMotion = {};
-GUN_MOTIONS.forEach(function(m){ byMotion[m.id] = m.weapon; });
+/* モーション→武器の対応は下の ROUTE テーブルに一元化した */
 
-/* 斬撃系・魚武器モーション再生時は鰤ソードを自動装備 */
-var SWORD_SET = {};
+/* ============ モーション → 武器ルーティング (一元管理テーブル) ============
+   gun:   その銃を自動装備する
+   fixed: 固定の武器を自動装備する (鰤ライフル / 魚そのものが武器の射撃系)
+   keep:  格闘武器が選択されていればそれを保持、なければ鰤ソードを自動装備する (斬撃系)
+   どれにも無いモーションは武器を切り替えない。
+   勝利・敗北モーションは意図的にどれにも入れない = 直前の手持ち武器のまま
+   (近接でも遠距離でも、無いなら徒手で) 再生する。 */
+var ROUTE = { gun:{}, fixed:{}, keep:{} };
+GUN_MOTIONS.forEach(function(m){ ROUTE.gun[m.id] = m.weapon; });
+['shot1', 'burst'].forEach(function(id){ ROUTE.fixed[id] = 'buririfle'; });
+['bazooka', 'airshot', 'javelin'].forEach(function(id){ ROUTE.fixed[id] = 'sword'; });
 (function(){
-  var extra = { combo:1, upper:1, airslash:1, airshot:1, bazooka:1, javelin:1, victory1:1, victory3:1 };
+  var extra = { combo:1, upper:1, airslash:1, roll:1 };
   (V.MOTION_DEFS || []).forEach(function(m){
-    if (m.group === 'sword' || m.group === 'exvs_sword' || extra[m.id]) SWORD_SET[m.id] = 1;
+    if ((m.group === 'sword' || m.group === 'exvs_sword' || extra[m.id]) && !ROUTE.fixed[m.id]) ROUTE.keep[m.id] = 1;
   });
 })();
 
@@ -498,11 +518,16 @@ function applyVisibility(){
   var motionName = (V.motion && !V.motionFading) ? V.motion.name : '';
   var meleePlaying = motionName.indexOf('melee_') === 0;
   Object.keys(state.loaded).forEach(function(id){
-    state.loaded[id].visible = (state.equipped === id) && !meleePlaying;
+    state.loaded[id].visible = (state.equipped === id) && !meleePlaying && !V.meleeArmed;
   });
 }
 function equip(id){
+  if (id && V.meleeArmed){
+    V.meleeArmed = false;
+    if (V.onMeleeDisarm) V.onMeleeDisarm();
+  }
   state.equipped = id;
+  V.gunEquippedId = id;
   applyVisibility();
   syncWeaponUi();
   syncTeachUi();
@@ -517,8 +542,9 @@ function watcher(){
   var mn = (V.motion && !V.motionFading) ? V.motion.name : '';
   if (mn !== state.lastMotion){
     state.lastMotion = mn;
-    if (byMotion[mn]) equip(byMotion[mn]);
-    else if (SWORD_SET[mn]) equip('sword');
+    if (ROUTE.gun[mn]) equip(ROUTE.gun[mn]);
+    else if (ROUTE.fixed[mn]) equip(ROUTE.fixed[mn]);
+    else if (ROUTE.keep[mn]){ if (V.meleeArmed) applyVisibility(); else equip('sword'); }
     else applyVisibility();
     syncTeachStatus();
   }
@@ -729,7 +755,7 @@ function syncTeachUi(){
 }
 
 function injectUi(){
-  var anchor = document.getElementById('melee-groups');
+  var anchor = document.getElementById('ranged-groups');
   if (!anchor || document.getElementById('gun-weapon-row')) return;
 
   var det = document.createElement('details');
@@ -841,7 +867,7 @@ function injectUi(){
   syncTeachUi();
 }
 
-/* モーション登録: tab 'melee' に武器別グループとして並べる */
+/* モーション登録: 遠距離武器タブに武器別グループとして並べる */
 var groupLabels = {
   akm:'射撃：AKM', shotgun:'射撃：ポンプショットガン', sniper:'射撃：スナイパーライフル',
   javelin:'射撃：ジャベリン', pod:'射撃：ミサイルポッド', harpoon:'射撃：ハープーンガン',
@@ -853,7 +879,7 @@ Object.keys(GUN_WEAPONS).forEach(function(wid){
       fn:function(el, w, c){ m.fn(el, w, c.blend, c.trackVal, c.gauss, c.bones.hips || null); } };
   });
   if (!list.length) return;
-  V.registerMotions({ id:'gun_' + wid, label:groupLabels[wid], open:true, tab:'melee' }, list);
+  V.registerMotions({ id:'gun_' + wid, label:groupLabels[wid], open:true, tab:'ranged' }, list);
 });
 
 if (typeof document !== 'undefined'){

@@ -1,7 +1,7 @@
 (function(V){
 "use strict";
 
-V.registerMotions({ id:'emotes', label:'エモート（日常・感情・アイドル）', open:true }, [
+V.registerMotions({ id:'emotes', label:'エモート（日常・感情・アイドル）', open:true, tab:'move1' }, [
   {
     // 両手を顔の両脇に掲げて元気よくバイバイ
     id:'emote_wave_both', label:'両手バイバイ', loop:false, duration:3.00,
