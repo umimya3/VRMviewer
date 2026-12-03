@@ -75,7 +75,7 @@ var MELEE_WEAPONS = {
     ['red','赤'], ['steel','鋼'], ['black','黒'], ['gold','金'] ] },
   baton: { label:'警棒', gripR:'grip', variants:[
     ['black','黒'], ['steel','鋼'], ['tricolor','トリコロール'] ] },
-  chainsaw: { label:'チェーンソーソード', prefix:'chainsaw_sword', gripR:'grip', gripL:'grip', variants:[
+  chainsaw: { label:'チェーンソーソード', prefix:'chainsaw_sword', gripR:'grip', gripL:'grip', r:[90,0,0], variants:[
     ['orange','オレンジ'], ['red','赤'], ['black','黒'], ['yellow','黄'] ] },
   halberd: { label:'ハルバード', gripR:'grip', gripL:'grip', variants:[
     ['classic','クラシック'], ['black','黒'], ['gold','金'], ['azure','蒼'] ] },
@@ -108,7 +108,35 @@ var MELEE_WEAPONS = {
   banana: { label:'バナナ', gripR:'grip', variants:[
     ['ripe','完熟'], ['green','青'], ['spotted','斑点'] ] },
   pizza: { label:'ピザ（ピール付き）', gripR:'grip', gripL:'grip', variants:[
-    ['margherita','マルゲリータ'], ['pepperoni','ペパロニ'], ['cheese','チーズ'] ] }
+    ['margherita','マルゲリータ'], ['pepperoni','ペパロニ'], ['cheese','チーズ'] ] },
+
+  /* --- 盾カテゴリ (2026-12-03 追加、v18で左手装備化): slot:'shield' は左手レイヤー --- */
+  riot_shield: { label:'ライオットシールド', slot:'shield', basis:'shield', gripR:'grip', gripL:'grip', variants:[
+    ['navy','ネイビー'], ['black','ブラック'], ['tan','タン'] ] },
+  heater_shield: { label:'ヒーターシールド', slot:'shield', basis:'shield', gripR:'grip', gripL:'grip', variants:[
+    ['royal','ロイヤル'], ['crimson','クリムゾン'], ['dark','ダーク'] ] },
+  beam_shield: { label:'ビームシールド', slot:'shield', basis:'shield', gripR:'grip', gripL:'grip', variants:[
+    ['cyan','シアン'], ['magenta','マゼンタ'], ['amber','アンバー'], ['emerald','エメラルド'] ] },
+  magic_shield: { label:'魔法陣シールド', slot:'shield', basis:'shield', gripR:'grip', gripL:'grip', variants:[
+    ['aqua','アクア'], ['violet','バイオレット'], ['gold','ゴールド'], ['crimson','クリムゾン'] ] },
+
+  /* --- 徒手系 (2026-12-03 追加、v18で両手装備化): slot:'fist' は両手レイヤー、被せ物。basis は v20 で系統別 (A系統6種='fist' / トンファー・ブラス='melee') --- */
+  boxing_glove: { label:'ボクシンググローブ', slot:'fist', basis:'fist', gripR:'grip', gripL:'grip', variants:[
+    ['red','レッド'], ['blue','ブルー'], ['black','ブラック'] ] },
+  claw_gauntlet: { label:'クローガントレット', slot:'fist', basis:'fist', gripR:'grip', gripL:'grip', variants:[
+    ['black','ブラック'], ['silver','シルバー'], ['crimson','クリムゾン'] ] },
+  rocket_punch: { label:'ロケットパンチ', slot:'fist', basis:'fist', gripR:'grip', gripL:'grip', variants:[
+    ['red','レッド'], ['blue','ブルー'], ['white','ホワイト'], ['gunmetal','ガンメタル'] ] },
+  tonfa: { label:'トンファー', slot:'fist', basis:'melee', gripR:'grip', gripL:'grip', variants:[
+    ['wood','木'], ['black','ブラック'], ['steel','スチール'] ] },
+  pile_bunker: { label:'パイルバンカー', slot:'fist', basis:'fist', gripR:'grip', gripL:'grip', variants:[
+    ['olive','オリーブ'], ['black','ブラック'], ['hazard','ハザード'] ] },
+  brass_knuckle: { label:'ブラスナックル', slot:'fist', basis:'melee', gripR:'grip', gripL:'grip', variants:[
+    ['brass','ブラス'], ['black','ブラック'], ['silver','シルバー'] ] },
+  cat_paw_glove: { label:'猫手グローブ', slot:'fist', basis:'fist', scale:1.25, gripR:'grip', gripL:'grip', variants:[
+    ['white','ホワイト'], ['calico','三毛'], ['black','ブラック'] ] },
+  crab_claw: { label:'カニのハサミ', slot:'fist', basis:'fist', scale:1.25, r:[180,0,0], /* v21: 上顎(+Y)と下顎の左右が逆だったため長軸まわりに180度 (実機指摘) */ gripR:'grip', gripL:'grip', variants:[
+    ['boiled','茹で'], ['brown','ブラウン'], ['gold','ゴールド'] ] }
 };
 Object.keys(MELEE_WEAPONS).forEach(function(id){
   var def = MELEE_WEAPONS[id];
@@ -119,7 +147,7 @@ Object.keys(MELEE_WEAPONS).forEach(function(id){
 V.MELEE_WEAPONS = MELEE_WEAPONS;
 
 var state = {
-  weapon:null, variant:{}, holder:null, pivots:{}, failed:{}, lastHand:null,
+  weapon:null, shield:null, fist:null, variant:{}, holder:null, holderL:null, pivots:{}, pivotsL:{}, failed:{}, lastHand:null, lastHandL:null,
   poseOverride:null, gripK:{ right:0, left:0 }, gripApplied:{ right:false, left:false }, lastTs:0
 };
 Object.keys(MELEE_WEAPONS).forEach(function(id){ state.variant[id] = MELEE_WEAPONS[id].variants[0][0]; });
@@ -130,6 +158,9 @@ function fileOf(wid, vid){
 }
 function keyOf(wid, vid){ return wid + ':' + vid; }
 
+/* 'fist' (v20): 拳系A系統6種専用。モデル実測の作り (先端=-X, 横幅=Y, 甲=+Z/掌=-Z) を
+   手の実測 (指方向=+Y, 横幅=X, 掌=-Z) へ写す。game basis は Y->掌法線 / Z->横幅で
+   ロール90度ズレていたため、長軸を保ったままロール補正したもの。 */
 function basisQuat(kind){
   /* 装着の基準姿勢は2系統ある (model00.vrm の手ボーン実測に基づく):
      'game': ゲーム本家の魚の持ち方。武器の -X (刃・銃口) が手の +Y (指の伸びる方向) を向く。
@@ -138,8 +169,12 @@ function basisQuat(kind){
      'melee': 格闘武器用。グリップ軸 (武器の X 軸) を指の屈曲軸 (手の X 軸) に一致させ、
              刃を親指側 (-X) へ出す通常の握り。魚と同じ game 系統だと柄が手首に刺さり、
              逆手持ちに見えるため格闘武器はこちらを使う。 */
-  var cols = (kind === 'game')
+  var cols = (kind === 'fist')
+    ? [[0,-1,0], [1,0,0], [0,0,1]]
+    : (kind === 'game')
     ? [[0,-1,0], [0,0,1], [-1,0,0]]
+    : (kind === 'shield')
+    ? [[0,-1,0], [-1,0,0], [0,0,-1]]
     : [[1,0,0], [0,0,-1], [0,1,0]];
   var m = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(cols[0][0], cols[0][1], cols[0][2]),
@@ -147,33 +182,54 @@ function basisQuat(kind){
     new THREE.Vector3(cols[2][0], cols[2][1], cols[2][2]));
   return new THREE.Quaternion().setFromRotationMatrix(m);
 }
+function basisQuatLeft(kind){
+  /* 左手用 (v20): 追加回転なし。左右の手ボーンはローカルフレーム自体が鏡像
+     (親指側が右=-X / 左=+X、指方向=+Y・掌=-Z は共通) なので、同じ basis を
+     左手ボーンに付ければ世界では鏡像になる。
+     v18 RotX(180) は掌を反転させ、v19 RotZ(180) は先端 (武器X) を反転させて
+     頭尾逆転した (実機否認済み)。回転では先端と掌を同時に保てない。
+     既知の残件: 親指のある物 (ボクシング/ロケット) は左手で親指側が小指側に
+     なる。これは右手用GLBを回転で左手化する限り避けられず、要るなら鏡像GLB。 */
+  return basisQuat(kind);
+}
 function makeHolder(){
   var holder = new THREE.Group();
   holder.name = 'MeleeHolder';
   return holder;
 }
-function ensurePivot(wid, vid){
-  var key = keyOf(wid, vid);
-  if (state.pivots[key]) return state.pivots[key];
+function ensurePivot(wid, vid, layer){
+  /* layer: 'R' 右手の保持武器 (既定) / 'F' 拳レイヤー右手 / 'L' 左手 (拳・盾) */
+  layer = layer || 'R';
+  var key = (layer === 'R' ? '' : layer + ':') + keyOf(wid, vid);
+  var map = (layer === 'L') ? state.pivotsL : state.pivots;
+  if (map[key]) return map[key];
   var def = MELEE_WEAPONS[wid];
   var pivot = new THREE.Group();
   pivot.name = 'Melee_' + key;
   pivot.visible = false;
-  pivot.quaternion.copy(basisQuat(def.basis));
+  pivot.quaternion.copy(layer === 'L' ? basisQuatLeft(def.basis) : basisQuat(def.basis));
   if (def.r){
     pivot.quaternion.multiply(new THREE.Quaternion().setFromEuler(
       new THREE.Euler(def.r[0] * Math.PI / 180, def.r[1] * Math.PI / 180, def.r[2] * Math.PI / 180)));
   }
   pivot.position.set(def.p[0], def.p[1], def.p[2]);
-  if (!state.holder) state.holder = makeHolder();
-  state.holder.add(pivot);
-  state.pivots[key] = pivot;
+  if (def.scale) pivot.scale.setScalar(def.scale);
+  if (layer === 'L'){
+    if (!state.holderL) { state.holderL = makeHolder(); state.holderL.name = 'MeleeHolderL'; }
+    state.holderL.add(pivot);
+  } else {
+    if (!state.holder) state.holder = makeHolder();
+    state.holder.add(pivot);
+  }
+  map[key] = pivot;
   if (typeof THREE !== 'undefined' && THREE.GLTFLoader){
     new THREE.GLTFLoader().load(WEAPON_DIR + fileOf(wid, vid), function(gltf){
       pivot.add(gltf.scene);
     }, undefined, function(){
       state.failed[key] = true;
-      if (state.weapon === wid && state.variant[wid] === vid) disarm();
+      if (layer === 'R' && state.weapon === wid && state.variant[wid] === vid) disarm();
+      if (layer !== 'R' && state.fist === wid && state.variant[wid] === vid) disarmFist();
+      if (layer === 'L' && state.shield === wid && state.variant[wid] === vid) disarmShield();
       syncUi();
     });
   }
@@ -181,8 +237,14 @@ function ensurePivot(wid, vid){
 }
 function applyVisibility(){
   var cur = state.weapon ? keyOf(state.weapon, state.variant[state.weapon]) : null;
+  var curF = state.fist ? 'F:' + keyOf(state.fist, state.variant[state.fist]) : null;
   Object.keys(state.pivots).forEach(function(key){
-    state.pivots[key].visible = (key === cur) && !!V.meleeArmed;
+    state.pivots[key].visible = ((key === cur) && !!V.meleeArmed) || (key === curF);
+  });
+  var curFL = state.fist ? 'L:' + keyOf(state.fist, state.variant[state.fist]) : null;
+  var curS = state.shield ? 'L:' + keyOf(state.shield, state.variant[state.shield]) : null;
+  Object.keys(state.pivotsL).forEach(function(key){
+    state.pivotsL[key].visible = (key === curFL) || (key === curS);
   });
 }
 function arm(wid){
@@ -199,6 +261,33 @@ function disarm(){
   applyVisibility();
   syncUi();
 }
+function armFist(wid){
+  state.fist = wid;
+  ensurePivot(wid, state.variant[wid], 'F');
+  ensurePivot(wid, state.variant[wid], 'L');
+  applyVisibility();
+  syncUi();
+}
+function disarmFist(){
+  state.fist = null;
+  applyVisibility();
+  syncUi();
+}
+function armShield(wid){
+  state.shield = wid;
+  ensurePivot(wid, state.variant[wid], 'L');
+  applyVisibility();
+  syncUi();
+}
+function disarmShield(){
+  state.shield = null;
+  applyVisibility();
+  syncUi();
+}
+V.meleeArmFist = armFist;
+V.meleeDisarmFist = disarmFist;
+V.meleeArmShield = armShield;
+V.meleeDisarmShield = disarmShield;
 V.onMeleeDisarm = function(){
   state.weapon = null;
   applyVisibility();
@@ -248,6 +337,8 @@ var _q = (typeof THREE !== 'undefined' && THREE.Quaternion) ? new THREE.Quaterni
 var lastPose = { right:null, left:null };
 function effectivePose(hand){ /* hand: 'right' | 'left' -> pose name or null */
   if (state.poseOverride) return state.poseOverride === 'open' ? null : state.poseOverride;
+  if (hand === 'left' && (state.shield || state.fist)) return 'grip';
+  if (hand === 'right' && state.fist && !state.weapon) return 'grip';
   if (state.weapon){
     var def = MELEE_WEAPONS[state.weapon];
     return (hand === 'right' ? def.gripR : def.gripL) || null;
@@ -303,6 +394,12 @@ function watcher(ts){
     if (!state.holder) state.holder = makeHolder();
     hand.add(state.holder);
   }
+  var handL = (V.bones && V.bones.leftHand) ? V.bones.leftHand.obj : null;
+  if (handL && handL !== state.lastHandL){
+    state.lastHandL = handL;
+    if (!state.holderL) { state.holderL = makeHolder(); state.holderL.name = 'MeleeHolderL'; }
+    handL.add(state.holderL);
+  }
   var mn = (V.motion && !V.motionFading) ? V.motion.name : '';
   if (mn !== throwLastMotion){
     throwLastMotion = mn;
@@ -325,25 +422,67 @@ function watcher(ts){
 
 /* ============ UI ============ */
 var weaponBtns = {}, variantSel = null, poseSel = null;
+var fistBtns = {}, shieldBtns = {}, fistVarSel = null, shieldVarSel = null;
+function syncVarSel(sel, wid){
+  if (!sel) return;
+  var def = wid ? MELEE_WEAPONS[wid] : null;
+  sel.disabled = !def;
+  if (def && sel.getAttribute('data-weapon') !== wid){
+    sel.setAttribute('data-weapon', wid);
+    sel.innerHTML = '';
+    def.variants.forEach(function(pair){
+      var op = document.createElement('option');
+      op.value = pair[0]; op.textContent = pair[1];
+      sel.appendChild(op);
+    });
+  }
+  if (def) sel.value = state.variant[wid];
+}
 function syncUi(){
   Object.keys(weaponBtns).forEach(function(id){
     weaponBtns[id].classList.toggle('on', state.weapon === id);
   });
   if (weaponBtns.__none) weaponBtns.__none.classList.toggle('on', !state.weapon);
-  if (variantSel){
-    var def = state.weapon ? MELEE_WEAPONS[state.weapon] : null;
-    variantSel.disabled = !def;
-    if (def && variantSel.getAttribute('data-weapon') !== state.weapon){
-      variantSel.setAttribute('data-weapon', state.weapon);
-      variantSel.innerHTML = '';
-      def.variants.forEach(function(pair){
-        var op = document.createElement('option');
-        op.value = pair[0]; op.textContent = pair[1];
-        variantSel.appendChild(op);
-      });
-    }
-    if (def) variantSel.value = state.variant[state.weapon];
-  }
+  Object.keys(fistBtns).forEach(function(id){
+    if (id !== '__none') fistBtns[id].classList.toggle('on', state.fist === id);
+  });
+  if (fistBtns.__none) fistBtns.__none.classList.toggle('on', !state.fist);
+  Object.keys(shieldBtns).forEach(function(id){
+    if (id !== '__none') shieldBtns[id].classList.toggle('on', state.shield === id);
+  });
+  if (shieldBtns.__none) shieldBtns.__none.classList.toggle('on', !state.shield);
+  syncVarSel(variantSel, state.weapon);
+  syncVarSel(fistVarSel, state.fist);
+  syncVarSel(shieldVarSel, state.shield);
+}
+function makeLayerSection(title, slotName, btnMap, onArm, onNone, onVariant){
+  var det = document.createElement('details');
+  det.className = 'grp'; det.open = true;
+  var sum = document.createElement('summary'); sum.textContent = title;
+  det.appendChild(sum);
+  var row = document.createElement('div'); row.className = 'row';
+  var none = document.createElement('button');
+  none.type = 'button'; none.className = 'act small'; none.textContent = 'なし';
+  none.addEventListener('click', onNone);
+  row.appendChild(none); btnMap.__none = none;
+  Object.keys(MELEE_WEAPONS).forEach(function(id){
+    if (MELEE_WEAPONS[id].slot !== slotName) return;
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'act small'; b.textContent = MELEE_WEAPONS[id].label;
+    b.addEventListener('click', function(){ onArm(id); });
+    row.appendChild(b); btnMap[id] = b;
+  });
+  det.appendChild(row);
+  var vrow = document.createElement('div'); vrow.className = 'row';
+  var lab = document.createElement('span');
+  lab.style.cssText = 'font-size:11px;opacity:.85;';
+  lab.textContent = '色：';
+  var sel = document.createElement('select');
+  sel.style.cssText = 'font-size:11px;padding:2px;';
+  sel.addEventListener('change', function(){ onVariant(sel.value); });
+  vrow.appendChild(lab); vrow.appendChild(sel);
+  det.appendChild(vrow);
+  return { det: det, sel: sel };
 }
 function injectUi(){
   if (document.getElementById('melee-weapon-row')) return true;
@@ -361,6 +500,7 @@ function injectUi(){
   none.addEventListener('click', function(){ disarm(); });
   row.appendChild(none); weaponBtns.__none = none;
   Object.keys(MELEE_WEAPONS).forEach(function(id){
+    if (MELEE_WEAPONS[id].slot) return; /* 拳・盾は専用セクションへ */
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'act small'; b.textContent = MELEE_WEAPONS[id].label;
     b.addEventListener('click', function(){ arm(id); });
@@ -394,6 +534,16 @@ function injectUi(){
   det.appendChild(vrow);
 
   anchor.parentNode.insertBefore(det, anchor);
+  var fs = makeLayerSection('拳（両手に装着）', 'fist', fistBtns,
+    function(id){ armFist(id); }, function(){ disarmFist(); },
+    function(v){ if (state.fist){ state.variant[state.fist] = v; ensurePivot(state.fist, v, 'F'); ensurePivot(state.fist, v, 'L'); applyVisibility(); } });
+  fistVarSel = fs.sel;
+  anchor.parentNode.insertBefore(fs.det, anchor);
+  var ss2 = makeLayerSection('盾（左手に装着）', 'shield', shieldBtns,
+    function(id){ armShield(id); }, function(){ disarmShield(); },
+    function(v){ if (state.shield){ state.variant[state.shield] = v; ensurePivot(state.shield, v, 'L'); applyVisibility(); } });
+  shieldVarSel = ss2.sel;
+  anchor.parentNode.insertBefore(ss2.det, anchor);
   syncUi();
   return true;
 }

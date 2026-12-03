@@ -2,7 +2,7 @@
 "use strict";
 
 var V = window.VRMViewer = window.VRMViewer || {};
-V.BUILD_ID = '2026-12-02.09';
+V.BUILD_ID = '2026-12-03.18';
 
 var errbox = document.getElementById('errbox');
 var loadmsg = document.getElementById('loadmsg');
